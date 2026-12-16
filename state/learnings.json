@@ -1,0 +1,11 @@
+{
+  "rules": [
+    "ZERO HUMANS: Never model or imply human figures, hands, faces, or silhouettes anywhere in the scene.",
+    "9:16 SAFE ZONE: Keep all hero props fully inside horizontal frame bounds with at least 12% left/right margin and 22% bottom clearance for bold 3-word uppercase captions.",
+    "NO BLOCKY PRIMITIVES: Every hero object must use multi-pass bmesh detailing (bevels, rivets, knurled bezels, cooling fins, panel seams, or Subdivision/Solidify modifiers).",
+    "CRISP FRESNEL X-RAY CUTAWAYS: Set LayerWeight ColorRamp lower stop near 0.55 and upper stop near 0.92 so the center of cutaway shells stays crystal clear while edges glow cleanly.",
+    "HIGH-CONTRAST 3-POINT LIGHTING: Keep fill light low relative to key and rim lights (e.g., 4:1 ratio) so brushed metals, glass reflections, and glowing callouts pop on mobile screens.",
+    "BLENDER 3.x/4.x SAFETY: Always use cine_kit.set_bsdf() and check bpy.app.build_options.openimagedenoise before enabling Cycles denoising."
+  ],
+  "episodes": []
+}

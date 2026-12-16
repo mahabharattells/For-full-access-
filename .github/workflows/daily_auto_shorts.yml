@@ -1,0 +1,223 @@
+name: Daily Self-Improving AI Blender Shorts Factory
+
+on:
+  schedule:
+    # Runs every day at 6:00 PM IST (12:30 UTC)
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+    inputs:
+      pillar:
+        description: "Optional pillar override (blank = auto-rotate)"
+        required: false
+        type: choice
+        options:
+          - ""
+          - real_life_incident
+          - what_if_imagination
+          - accidental_invention
+      topic_override:
+        description: "Optional custom topic (leave blank for AI to pick a fresh topic)"
+        required: false
+        default: ""
+      privacy_status:
+        description: "YouTube upload privacy"
+        required: false
+        default: "public"
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+      samples:
+        description: "Cycles render samples per frame (24=fast, 32=balanced, 48=ultra)"
+        required: false
+        default: "32"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-shorts-factory
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: "4.2.3"
+  VIDEO_FPS: "24"
+
+jobs:
+  plan-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      topic_slug: ${{ steps.meta.outputs.slug }}
+      episode_title: ${{ steps.meta.outputs.title }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender ${{ env.BLENDER_VERSION }}
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender-bin
+          key: blender-linux-${{ env.BLENDER_VERSION }}
+
+      - name: Install Blender ${{ env.BLENDER_VERSION }} LTS (with OpenImageDenoise)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender-bin
+          curl -fsSL "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender-bin --strip-components=1
+          rm -f /tmp/blender.tar.xz
+
+      - name: Add Blender to PATH & install Python deps
+        run: |
+          echo "/tmp/blender-bin" >> $GITHUB_PATH
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+          python3 -m pip install --quiet edge-tts
+
+      - name: Stage 1 — AI Story Director + Voiceover + 3-Word Captions
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PILLAR_OVERRIDE: ${{ inputs.pillar || '' }}
+          TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
+        run: |
+          python3 pipeline/director.py build
+
+      - name: Stage 2 — Dynamic Ultra-High-Detail bpy Coder + Self-Repair + Gemini Vision Critic
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 pipeline/scene_coder.py build
+
+      - name: Extract episode metadata for release tagging
+        id: meta
+        run: |
+          python3 - << 'EOF'
+          import json, re, os
+          with open("build/episode_plan.json") as f:
+              plan = json.load(f)
+          slug = re.sub(r"[^a-z0-9]+", "-", plan["topic"].lower()).strip("-")[:40]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"slug={slug}\n")
+              out.write(f"title={plan['youtube_metadata']['title']}\n")
+          EOF
+
+      - name: Upload episode build bundle + updated learnings
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-build
+          path: |
+            build/episode.blend
+            build/episode_plan.json
+            build/voiceover.mp3
+            build/captions.ass
+            build/build_episode_scene.py
+            build/critic_report.json
+            build/previews/
+            state/learnings.json
+            prop_library.py
+          retention-days: 3
+
+  render-matrix:
+    needs: plan-and-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download episode build bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: episode-build
+          path: .
+
+      - name: Restore Blender ${{ env.BLENDER_VERSION }}
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender-bin
+          key: blender-linux-${{ env.BLENDER_VERSION }}
+
+      - name: Install Blender if cache missed
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender-bin
+          curl -fsSL "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender-bin --strip-components=1
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render chunk ${{ matrix.chunk }}/8 (1080x1920)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+          /tmp/blender-bin/blender -b build/episode.blend -P pipeline/render_chunk.py -- ${{ matrix.chunk }} 8 frames_chunk_${{ matrix.chunk }} ${{ inputs.samples || '32' }}
+
+      - name: Upload rendered frames chunk ${{ matrix.chunk }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-chunk-${{ matrix.chunk }}
+          path: frames_chunk_${{ matrix.chunk }}/*.png
+          retention-days: 1
+
+  assemble-upload-learn:
+    needs: [plan-and-build, render-matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download episode build & all 8 frame chunks
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded_artifacts
+
+      - name: Merge frames & stitch final 1080x1920 Short with captions
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          mkdir -p build/frames
+          cp -r downloaded_artifacts/episode-build/build/* build/
+          cp downloaded_artifacts/episode-build/state/learnings.json state/learnings.json || true
+          cp downloaded_artifacts/episode-build/prop_library.py prop_library.py || true
+          for i in 0 1 2 3 4 5 6 7; do
+            if [ -d "downloaded_artifacts/frames-chunk-$i" ]; then
+              cp downloaded_artifacts/frames-chunk-$i/*.png build/frames/ || true
+            fi
+          done
+          python3 pipeline/assemble_video.py build build/frames build/always_animate_short.mp4
+
+      - name: Publish MP4 backup to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DATE_TAG="short-$(date -u +%Y-%m-%d)-${{ needs.plan-and-build.outputs.topic_slug }}"
+          MP4_NAME="${DATE_TAG}.mp4"
+          cp build/always_animate_short.mp4 "$MP4_NAME"
+          gh release create "$DATE_TAG" "$MP4_NAME" \
+            --title "${{ needs.plan-and-build.outputs.episode_title }}" \
+            --notes "Automated zero-human ultra-high-detail 3D Short generated by Always Animate Daily AI Pipeline." \
+            || gh release upload "$DATE_TAG" "$MP4_NAME" --clobber
+
+      - name: Auto-Upload to YouTube & Refresh Performance Stats
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY_STATUS: ${{ inputs.privacy_status || 'public' }}
+        run: |
+          python3 pipeline/youtube_upload.py build build/always_animate_short.mp4
+
+      - name: Commit self-improvement state (history, learnings, prop_library)
+        run: |
+          git config user.name "Always Animate Bot"
+          git config user.email "bot@always-animate.local"
+          git add state/published_history.json state/learnings.json state/performance.json prop_library.py
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(daily-short): log episode + self-improvement learnings ($(date -u +%Y-%m-%d))"
+            git push
+          fi

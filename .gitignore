@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+build/
+frames_chunk_*/
+downloaded_artifacts/
+*.mp4
+*.blend1
