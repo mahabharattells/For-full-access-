@@ -82,13 +82,13 @@ jobs:
           PILLAR_OVERRIDE: ${{ inputs.pillar || '' }}
           TOPIC_OVERRIDE: ${{ inputs.topic_override || '' }}
         run: |
-          python3 pipeline/director.py build
+          python3 pipeline/auto_healer.py pipeline/director.py build
 
       - name: Stage 2 — Dynamic Ultra-High-Detail bpy Coder + Self-Repair + Gemini Vision Critic
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python3 pipeline/scene_coder.py build
+          python3 pipeline/auto_healer.py pipeline/scene_coder.py build
 
       - name: Extract episode metadata for release tagging
         id: meta
@@ -177,6 +177,8 @@ jobs:
           path: downloaded_artifacts
 
       - name: Merge frames & stitch final 1080x1920 Short with captions
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
@@ -189,7 +191,7 @@ jobs:
               cp downloaded_artifacts/frames-chunk-$i/*.png build/frames/ || true
             fi
           done
-          python3 pipeline/assemble_video.py build build/frames build/always_animate_short.mp4
+          python3 pipeline/auto_healer.py pipeline/assemble_video.py build build/frames build/always_animate_short.mp4
 
       - name: Publish MP4 backup to GitHub Releases
         id: release
@@ -207,6 +209,7 @@ jobs:
 
       - name: Auto-Upload to YouTube & Refresh Performance Stats
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           YT_WEBHOOK_URL: ${{ secrets.YT_WEBHOOK_URL }}
           YT_WEBHOOK_SECRET: ${{ secrets.YT_WEBHOOK_SECRET }}
           RELEASE_MP4_URL: ${{ steps.release.outputs.mp4_url }}
@@ -216,7 +219,7 @@ jobs:
           YT_PRIVACY_STATUS: ${{ inputs.privacy_status || 'public' }}
           PUBLISH_AT_IST: "18:30"
         run: |
-          python3 pipeline/youtube_upload.py build build/always_animate_short.mp4
+          python3 pipeline/auto_healer.py pipeline/youtube_upload.py build build/always_animate_short.mp4
 
       - name: Commit self-improvement state (history, learnings, prop_library)
         run: |
