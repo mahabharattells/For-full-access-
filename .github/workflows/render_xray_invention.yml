@@ -1,0 +1,202 @@
+name: Render X-Ray Accidental Invention (20-CPU Ultra-Detail)
+
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: "Cycles samples per frame with OIDN (24=fast & crisp, 32=ultra)"
+        required: false
+        default: "24"
+      privacy_status:
+        description: "YouTube upload privacy"
+        required: false
+        default: "public"
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+
+permissions:
+  contents: write
+
+env:
+  BLENDER_VERSION: "4.2.3"
+  VIDEO_FPS: "24"
+
+jobs:
+  plan-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender ${{ env.BLENDER_VERSION }}
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender-bin
+          key: blender-linux-${{ env.BLENDER_VERSION }}
+
+      - name: Install Blender ${{ env.BLENDER_VERSION }} LTS (with OpenImageDenoise)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender-bin
+          curl -fsSL "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender-bin --strip-components=1
+          rm -f /tmp/blender.tar.xz
+
+      - name: Install ffmpeg, TTS engines & fonts
+        run: |
+          echo "/tmp/blender-bin" >> $GITHUB_PATH
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+          python3 -m pip install --quiet edge-tts gTTS
+
+      - name: Stage 1 — Prepare Narration (1.5-2.0 min), Audio & 3-Word Captions
+        run: |
+          python3 episodes/xray_accidental_invention/prepare_episode.py build
+
+      - name: Stage 2 — Build Ultra-High-Detail 1895 X-Ray Lab Scene (.blend + 4 Previews)
+        run: |
+          PYTHONPATH="$PWD" blender -b -P episodes/xray_accidental_invention/build_xray_scene.py -- build/episode.blend build/previews
+
+      - name: Upload episode build bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: xray-episode-build
+          path: |
+            build/episode.blend
+            build/episode_plan.json
+            build/voiceover.mp3
+            build/word_timings.json
+            build/captions.ass
+            build/previews/
+          retention-days: 7
+
+  render-matrix:
+    needs: plan-and-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore Blender ${{ env.BLENDER_VERSION }} cache
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender-bin
+          key: blender-linux-${{ env.BLENDER_VERSION }}
+
+      - name: Fallback install Blender if cache miss
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender-bin
+          curl -fsSL "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender-bin --strip-components=1
+          rm -f /tmp/blender.tar.xz
+
+      - name: Install Blender runtime libs
+        run: |
+          echo "/tmp/blender-bin" >> $GITHUB_PATH
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+
+      - name: Download episode.blend
+        uses: actions/download-artifact@v4
+        with:
+          name: xray-episode-build
+          path: build
+
+      - name: Render chunk ${{ matrix.chunk }}/20 (1080x1920 Cycles + OIDN)
+        run: |
+          mkdir -p chunk_frames
+          blender -b build/episode.blend -P pipeline/render_chunk.py -- ${{ matrix.chunk }} 20 chunk_frames ${{ inputs.samples || '24' }}
+
+      - name: Upload chunk ${{ matrix.chunk }} frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: xray-frames-chunk-${{ matrix.chunk }}
+          path: chunk_frames/*.png
+          retention-days: 2
+
+  assemble-and-publish:
+    needs: [plan-and-build, render-matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install ffmpeg & DejaVu fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Download episode build metadata & audio
+        uses: actions/download-artifact@v4
+        with:
+          name: xray-episode-build
+          path: build
+
+      - name: Download all 20 parallel frame chunks
+        uses: actions/download-artifact@v4
+        with:
+          pattern: xray-frames-chunk-*
+          path: build/frames
+          merge-multiple: true
+
+      - name: Assemble 1080x1920 H.264 MP4 + Voiceover + 3-Word Captions
+        run: |
+          ls build/frames/frame_*.png | wc -l
+          python3 pipeline/assemble_video.py build build/frames build/xray_accidental_invention.mp4
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 build/xray_accidental_invention.mp4
+
+      - name: Upload final MP4 as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-xray-video-mp4
+          path: build/xray_accidental_invention.mp4
+          retention-days: 30
+
+      - name: Publish MP4 to GitHub Releases
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="xray-invention-$(date -u +%Y-%m-%d)"
+          MP4_NAME="how-xrays-were-accidentally-discovered-1895.mp4"
+          cp build/xray_accidental_invention.mp4 "$MP4_NAME"
+          gh release create "$TAG" "$MP4_NAME" \
+            --title "How X-Rays Were Accidentally Discovered in a Dark Lab ⚡ (1895)" \
+            --notes "Ultra-high-detail zero-human 3D Blender Cycles animation rendered across 20 parallel CPUs." \
+            || gh release upload "$TAG" "$MP4_NAME" --clobber
+          echo "mp4_url=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Upload to YouTube (Webhook or OAuth) & Log History
+        env:
+          YT_WEBHOOK_URL: ${{ secrets.YT_WEBHOOK_URL || secrets.YT_WEHBOOK_URL }}
+          YT_WEBHOOK_SECRET: ${{ secrets.YT_WEBHOOK_SECRET }}
+          RELEASE_MP4_URL: ${{ steps.release.outputs.mp4_url }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY_STATUS: ${{ inputs.privacy_status || 'public' }}
+        run: |
+          python3 pipeline/youtube_upload.py build build/xray_accidental_invention.mp4
+
+      - name: Commit updated published_history.json
+        run: |
+          git config user.name "Always Animate Bot"
+          git config user.email "bot@always-animate.local"
+          git add state/published_history.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(xray-episode): log X-ray accidental invention release"
+            git push
+          fi
