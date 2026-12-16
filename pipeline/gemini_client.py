@@ -72,7 +72,7 @@ def discover_models(api_key):
     return _CACHED_MODELS
 
 
-def generate_content(parts, api_key, json_mode=False, temperature=0.4, timeout=240):
+def generate_content(parts, api_key, json_mode=False, temperature=0.4, timeout=240, model=None, **_kwargs):
     global _WORKING_MODEL
     models = discover_models(api_key)
     cfg = {"temperature": temperature}

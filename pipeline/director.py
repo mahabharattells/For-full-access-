@@ -133,22 +133,86 @@ Return STRICT JSON matching this schema:
 
 
 async def synthesize_voice_and_timings(text, mp3_path, timings_path, voice="en-US-AndrewMultilingualNeural"):
-    import edge_tts
-
-    communicate = edge_tts.Communicate(text, voice=voice, rate="+6%")
     word_timings = []
-    with open(mp3_path, "wb") as audio_file:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start_s = chunk["offset"] / 10_000_000.0
-                dur_s = chunk["duration"] / 10_000_000.0
-                word_timings.append({
-                    "word": chunk["text"],
-                    "start": round(start_s, 3),
-                    "end": round(start_s + dur_s, 3),
-                })
+    synthesized = False
+
+    # Tier 1: edge-tts across multiple neural voices (gives exact WordBoundary timings)
+    candidate_voices = [voice, "en-US-GuyNeural", "en-US-ChristopherNeural"]
+    seen_v = []
+    for v in candidate_voices:
+        if v not in seen_v:
+            seen_v.append(v)
+
+    try:
+        import edge_tts
+        for v in seen_v:
+            try:
+                communicate = edge_tts.Communicate(text, voice=v, rate="+6%")
+                tmp_timings = []
+                with open(mp3_path, "wb") as audio_file:
+                    async for chunk in communicate.stream():
+                        if chunk["type"] == "audio":
+                            audio_file.write(chunk["data"])
+                        elif chunk["type"] == "WordBoundary":
+                            start_s = chunk["offset"] / 10_000_000.0
+                            dur_s = chunk["duration"] / 10_000_000.0
+                            tmp_timings.append({
+                                "word": chunk["text"],
+                                "start": round(start_s, 3),
+                                "end": round(start_s + dur_s, 3),
+                            })
+                if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 1024:
+                    word_timings = tmp_timings
+                    synthesized = True
+                    print(f"[Director] Voice synthesized via edge-tts ({v})")
+                    break
+            except Exception as exc:
+                print(f"[Director] edge-tts ({v}) failed: {exc}")
+                await asyncio.sleep(1.5)
+    except Exception as exc:
+        print(f"[Director] edge-tts unavailable: {exc}")
+
+    # Tier 2: gTTS fallback (reliable on GitHub Actions IPs when Edge TTS blocks/rate-limits)
+    if not synthesized:
+        try:
+            try:
+                from gtts import gTTS
+            except ImportError:
+                subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "gTTS"])
+                from gtts import gTTS
+            raw_mp3 = mp3_path + ".raw.mp3"
+            gTTS(text=text, lang="en", tld="com", slow=False).save(raw_mp3)
+            # Slightly speed up gTTS (+10%) for crisp Shorts narration pacing
+            subprocess.check_call(
+                [
+                    "ffmpeg", "-y", "-i", raw_mp3,
+                    "-filter:a", "atempo=1.10",
+                    "-b:a", "192k", mp3_path,
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if os.path.exists(raw_mp3):
+                os.remove(raw_mp3)
+            if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 1024:
+                synthesized = True
+                print("[Director] Voice synthesized via gTTS fallback (+10% Shorts pace)")
+        except Exception as exc:
+            print(f"[Director] gTTS fallback failed: {exc}")
+
+    # Tier 3: offline espeak-ng fallback
+    if not synthesized:
+        wav_path = mp3_path + ".wav"
+        subprocess.check_call(["espeak-ng", "-s", "165", "-w", wav_path, text])
+        subprocess.check_call(
+            ["ffmpeg", "-y", "-i", wav_path, "-b:a", "192k", mp3_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if os.path.exists(wav_path):
+            os.remove(wav_path)
+        synthesized = True
+        print("[Director] Voice synthesized via offline espeak-ng fallback")
 
     # Probe exact audio duration via ffprobe
     duration = 48.0
@@ -167,16 +231,24 @@ async def synthesize_voice_and_timings(text, mp3_path, timings_path, voice="en-U
         if word_timings:
             duration = word_timings[-1]["end"] + 0.5
 
-    # Fallback even word distribution if WordBoundary wasn't emitted
+    # Weighted proportional word timing distribution if WordBoundary wasn't emitted
     if not word_timings:
         words = re.findall(r"\S+", text)
-        step = duration / max(1, len(words))
-        for i, w in enumerate(words):
+        weights = []
+        for w in words:
+            base = max(2, len(re.sub(r"[^A-Za-z0-9]", "", w)))
+            pause = 3.0 if w.endswith((".", "!", "?")) else (1.5 if w.endswith((",", ";", ":")) else 0.0)
+            weights.append(base + pause)
+        total_w = sum(weights) or 1.0
+        cursor = 0.0
+        for w, wt in zip(words, weights):
+            seg = duration * (wt / total_w)
             word_timings.append({
                 "word": w,
-                "start": round(i * step, 3),
-                "end": round((i + 1) * step, 3),
+                "start": round(cursor, 3),
+                "end": round(cursor + seg, 3),
             })
+            cursor += seg
 
     with open(timings_path, "w", encoding="utf-8") as f:
         json.dump({"duration": round(duration, 3), "words": word_timings}, f, indent=2)

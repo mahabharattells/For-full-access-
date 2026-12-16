@@ -73,8 +73,8 @@ jobs:
         run: |
           echo "/tmp/blender-bin" >> $GITHUB_PATH
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
-          python3 -m pip install --quiet edge-tts
+          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+          python3 -m pip install --quiet edge-tts gTTS
 
       - name: Stage 1 — AI Story Director + Voiceover + 3-Word Captions
         env:
@@ -181,7 +181,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core
           mkdir -p build/frames
           cp -r downloaded_artifacts/episode-build/build/* build/
           cp downloaded_artifacts/episode-build/state/learnings.json state/learnings.json || true
