@@ -5,7 +5,23 @@
     "NO BLOCKY PRIMITIVES: Every hero object must use multi-pass bmesh detailing (bevels, rivets, knurled bezels, cooling fins, panel seams, or Subdivision/Solidify modifiers).",
     "CRISP FRESNEL X-RAY CUTAWAYS: Set LayerWeight ColorRamp lower stop near 0.55 and upper stop near 0.92 so the center of cutaway shells stays crystal clear while edges glow cleanly.",
     "HIGH-CONTRAST 3-POINT LIGHTING: Keep fill light low relative to key and rim lights (e.g., 4:1 ratio) so brushed metals, glass reflections, and glowing callouts pop on mobile screens.",
-    "BLENDER 3.x/4.x SAFETY: Always use cine_kit.set_bsdf() and check bpy.app.build_options.openimagedenoise before enabling Cycles denoising."
+    "BLENDER 3.x/4.x SAFETY: Always use cine_kit.set_bsdf() and check bpy.app.build_options.openimagedenoise before enabling Cycles denoising.",
+    "Never render against a flat, untextured background; always utilize a layered environment with depth-of-field to avoid the 'floating primitive' look."
   ],
-  "episodes": []
+  "episodes": [
+    {
+      "date": "2026-12-16",
+      "topic": "The Discovery of Safety Glass",
+      "pillar": "accidental_invention",
+      "overall_score": 5.7,
+      "scores": {
+        "asset_detail": 4.5,
+        "lighting_contrast": 5.0,
+        "background_depth": 3.0,
+        "framing_safe_zone": 6.0,
+        "zero_human_compliance": 10.0
+      },
+      "used_fallback": false
+    }
+  ]
 }
