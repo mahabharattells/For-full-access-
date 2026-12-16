@@ -29,21 +29,12 @@ import urllib.request
 from datetime import datetime, timezone
 
 
-def call_gemini(parts, api_key, model="gemini-2.5-flash", json_mode=False, temperature=0.35):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    cfg = {"temperature": temperature}
-    if json_mode:
-        cfg["responseMimeType"] = "application/json"
-    payload = {"contents": [{"parts": parts}], "generationConfig": cfg}
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gemini_client import generate_content
+
+
+def call_gemini(parts, api_key, model=None, json_mode=False, temperature=0.35):
+    return generate_content(parts, api_key=api_key, json_mode=json_mode, temperature=temperature, timeout=120)
 
 
 def strip_code_fences(text):

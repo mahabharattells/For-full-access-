@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from datetime import datetime, timezone
 
 PILLARS = [
@@ -51,24 +52,11 @@ def load_json(path, default):
     return default
 
 
-def call_gemini_text(prompt, api_key, model="gemini-2.5-flash", temperature=0.8):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": temperature,
-            "responseMimeType": "application/json",
-        },
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    text = data["candidates"][0]["content"]["parts"][0]["text"]
+from gemini_client import generate_content
+
+
+def call_gemini_text(prompt, api_key, model=None, temperature=0.8):
+    text = generate_content([{"text": prompt}], api_key=api_key, json_mode=True, temperature=temperature, timeout=90)
     return json.loads(text)
 
 
