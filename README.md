@@ -2,7 +2,7 @@
 
 100% automated, **$0/month**, zero-human, ultra-high-detail 3D YouTube Shorts pipeline powered by **Gemini API + Blender 4.2 LTS + GitHub Actions (8 parallel workers) + YouTube Data API v3**.
 
-## How the Daily Loop Works (Runs Daily at 6:00 PM IST)
+## How the Daily Loop Works (Starts Daily at 5:00 PM IST → Drops on YouTube at 6:30 PM IST)
 1. **3-Pillar Story Rotation (`pipeline/director.py`)**: Rotates daily across **Real-Life Incidents → Imagination / "What If" → How X Was Accidentally Made**, checks `state/published_history.json` so no topic repeats, writes a 45–52s zero-human narration + shot plan, and generates `edge-tts` narration + bold 3-word uppercase ASS captions + `@always_animate` watermark.
 2. **Dynamic Ultra-High-Detail `bpy` Asset Coder (`pipeline/scene_coder.py`)**: Uses `cine_kit.py`, `prop_library.py`, and `state/learnings.json` to write a brand-new custom Blender scene for today's story—strictly zero humans and zero blocky primitives (multi-pass `bmesh`, bevels, rivets, cooling fins, CC0 PBR textures, Fresnel glass & x-ray cutaways).
 3. **Self-Repair + Gemini Vision Critic Gate**: Runs Blender headless to render 4 sample keyframes (auto-fixing any Python traceback up to 3 retries), then sends the 4 keyframes to **Gemini Vision** to score detail, lighting, background depth, 9:16 framing, and zero-human compliance—automatically upgrading anything below `8.0/10`.

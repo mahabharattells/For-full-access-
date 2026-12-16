@@ -14,7 +14,7 @@ import os
 import sys
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 
 def get_access_token(client_id, client_secret, refresh_token):
@@ -29,7 +29,28 @@ def get_access_token(client_id, client_secret, refresh_token):
         return json.loads(resp.read().decode("utf-8"))["access_token"]
 
 
-def upload_short(mp4_path, metadata, access_token, privacy="public"):
+def compute_publish_at_utc(publish_at_ist):
+    """Return ISO-8601 UTC timestamp for today's target IST time (e.g. '18:30') if still in the future."""
+    if not publish_at_ist or ":" not in publish_at_ist:
+        return None
+    ist = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist)
+    hh, mm = [int(x) for x in publish_at_ist.split(":", 1)]
+    target_ist = now_ist.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if target_ist > now_ist + timedelta(minutes=2):
+        return target_ist.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def upload_short(mp4_path, metadata, access_token, privacy="public", publish_at_utc=None):
+    status_obj = {
+        "privacyStatus": "private" if (privacy == "public" and publish_at_utc) else privacy,
+        "selfDeclaredMadeForKids": False,
+    }
+    if privacy == "public" and publish_at_utc:
+        status_obj["publishAt"] = publish_at_utc
+        print(f"[YouTube] Scheduled to drop publicly at {publish_at_utc} (6:30 PM IST)")
+
     body = {
         "snippet": {
             "title": metadata["title"][:98],
@@ -38,10 +59,7 @@ def upload_short(mp4_path, metadata, access_token, privacy="public"):
             "categoryId": "27",  # Education / Science Explainer
             "defaultLanguage": "en",
         },
-        "status": {
-            "privacyStatus": privacy,
-            "selfDeclaredMadeForKids": False,
-        },
+        "status": status_obj,
     }
     init_req = urllib.request.Request(
         "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
@@ -121,12 +139,14 @@ def main():
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
     privacy = os.environ.get("YT_PRIVACY_STATUS", "public").strip() or "public"
+    publish_at_ist = os.environ.get("PUBLISH_AT_IST", "18:30").strip()
+    publish_at_utc = compute_publish_at_utc(publish_at_ist)
 
     video_id = ""
     if client_id and client_secret and refresh_token:
         print(f"[YouTube] Uploading '{plan['youtube_metadata']['title']}' ({privacy})...")
         token = get_access_token(client_id, client_secret, refresh_token)
-        video_id = upload_short(mp4_path, plan["youtube_metadata"], token, privacy=privacy)
+        video_id = upload_short(mp4_path, plan["youtube_metadata"], token, privacy=privacy, publish_at_utc=publish_at_utc)
         print(f"[YouTube] Uploaded successfully: https://youtube.com/shorts/{video_id}")
         refresh_performance_stats(history, token)
     else:
