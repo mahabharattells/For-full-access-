@@ -138,19 +138,51 @@ def main():
     client_id = os.environ.get("YT_CLIENT_ID", "").strip()
     client_secret = os.environ.get("YT_CLIENT_SECRET", "").strip()
     refresh_token = os.environ.get("YT_REFRESH_TOKEN", "").strip()
+    webhook_url = os.environ.get("YT_WEBHOOK_URL", "").strip()
+    webhook_secret = os.environ.get("YT_WEBHOOK_SECRET", "").strip()
+    release_mp4_url = os.environ.get("RELEASE_MP4_URL", "").strip()
     privacy = os.environ.get("YT_PRIVACY_STATUS", "public").strip() or "public"
     publish_at_ist = os.environ.get("PUBLISH_AT_IST", "18:30").strip()
     publish_at_utc = compute_publish_at_utc(publish_at_ist)
 
     video_id = ""
-    if client_id and client_secret and refresh_token:
+    if webhook_url and release_mp4_url:
+        print(f"[YouTube Webhook] Triggering zero-card upload for '{plan['youtube_metadata']['title']}'...")
+        hook_payload = {
+            "secret": webhook_secret,
+            "mp4_url": release_mp4_url,
+            "title": plan["youtube_metadata"]["title"],
+            "description": plan["youtube_metadata"]["description"],
+            "tags": plan["youtube_metadata"].get("tags", []),
+            "privacy_status": privacy,
+            "publish_at_utc": publish_at_utc,
+            "pinned_comment": plan["youtube_metadata"].get("pinned_comment", ""),
+        }
+        req = urllib.request.Request(
+            webhook_url,
+            data=json.dumps(hook_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=240) as resp:
+            res_text = resp.read().decode("utf-8")
+        try:
+            res_json = json.loads(res_text)
+            video_id = res_json.get("youtube_id", "")
+            if not res_json.get("ok", True):
+                raise RuntimeError(f"Webhook returned error: {res_json}")
+        except json.JSONDecodeError:
+            print("[YouTube Webhook] Response:", res_text[:300])
+        if video_id:
+            print(f"[YouTube Webhook] Uploaded successfully: https://youtube.com/shorts/{video_id}")
+    elif client_id and client_secret and refresh_token:
         print(f"[YouTube] Uploading '{plan['youtube_metadata']['title']}' ({privacy})...")
         token = get_access_token(client_id, client_secret, refresh_token)
         video_id = upload_short(mp4_path, plan["youtube_metadata"], token, privacy=privacy, publish_at_utc=publish_at_utc)
         print(f"[YouTube] Uploaded successfully: https://youtube.com/shorts/{video_id}")
         refresh_performance_stats(history, token)
     else:
-        print("[YouTube] YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN not set yet — skipping YouTube upload (MP4 still saved to GitHub Releases).")
+        print("[YouTube] Neither YT_WEBHOOK_URL nor OAuth secrets set — skipping YouTube upload (MP4 still saved to GitHub Releases).")
 
     history.append({
         "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
