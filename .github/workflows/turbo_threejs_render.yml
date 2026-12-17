@@ -1,12 +1,20 @@
-name: Turbo Three.js PBR Render — 1895 X-Ray Invention (20 Workers x 3 Tabs)
+name: Turbo Three.js PBR Render — 1895 X-Ray Invention (Fast-Paced 20 Workers)
 
 on:
   workflow_dispatch:
     inputs:
       local_tabs:
-        description: "Parallel Chromium tabs per worker (3 = fastest on 4-core runner, 2 = lower RAM)"
+        description: "Parallel Chromium tabs per worker (2 = stable SwiftShader)"
         required: false
         default: "2"
+      playback_speed:
+        description: "Playback speed multiplier for snappy Shorts pacing (e.g. 1.25, 1.35, 1.5)"
+        required: false
+        default: "1.25"
+      reuse_run_id:
+        description: "Optional completed run ID to reuse already-rendered chunks (fast ~45s re-speed)"
+        required: false
+        default: ""
       privacy_status:
         description: "YouTube upload privacy"
         required: false
@@ -19,6 +27,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   BLENDER_VERSION: "4.2.3"
@@ -26,6 +35,7 @@ env:
 
 jobs:
   prepare-and-export-glb:
+    if: ${{ inputs.reuse_run_id == '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -80,6 +90,7 @@ jobs:
 
   render-chunks:
     name: Turbo Worker ${{ matrix.worker }} / 20
+    if: ${{ inputs.reuse_run_id == '' }}
     needs: prepare-and-export-glb
     runs-on: ubuntu-latest
     strategy:
@@ -115,7 +126,7 @@ jobs:
           name: turbo-glb-bundle
           path: build
 
-      - name: Render 1080x1920 PBR Frames (3 Parallel Tabs) & Encode Chunk MP4
+      - name: Render 1080x1920 PBR Frames & Encode Chunk MP4
         env:
           WORKER_ID: ${{ matrix.worker }}
           TOTAL_WORKERS: "20"
@@ -139,6 +150,7 @@ jobs:
           retention-days: 2
 
   assemble-and-publish:
+    if: ${{ always() && (inputs.reuse_run_id != '' || (needs.prepare-and-export-glb.result == 'success' && needs.render-chunks.result == 'success')) }}
     needs: [prepare-and-export-glb, render-chunks]
     runs-on: ubuntu-latest
     steps:
@@ -152,25 +164,82 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
 
-      - name: Download Turbo Bundle (Audio + Captions + Plan)
+      - name: Download Turbo Bundle (current run)
+        if: ${{ inputs.reuse_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           name: turbo-glb-bundle
           path: build
 
-      - name: Download all 20 Video Chunks
+      - name: Download all 20 Video Chunks (current run)
+        if: ${{ inputs.reuse_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           pattern: turbo-chunk-*
           path: chunks
           merge-multiple: true
 
-      - name: Stitch 20 Chunks + Voiceover + Burned-In 3-Word Captions
+      - name: Download Turbo Bundle (reused run ${{ inputs.reuse_run_id }})
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: turbo-glb-bundle
+          path: build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.reuse_run_id }}
+
+      - name: Download all 20 Video Chunks (reused run ${{ inputs.reuse_run_id }})
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: turbo-chunk-*
+          path: chunks
+          merge-multiple: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.reuse_run_id }}
+
+      - name: Stitch 20 Chunks + Fast-Paced Speedup + Synced Captions & Voiceover
+        env:
+          PLAYBACK_SPEED: ${{ inputs.playback_speed || '1.25' }}
         run: |
           ls chunks/chunk_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > concat.txt
           cat concat.txt
+
+          # Rescale ASS caption timestamps by 1 / PLAYBACK_SPEED so captions stay 100% synced
+          python3 - << 'PYEOF'
+          import os, re
+          speed = float(os.environ.get("PLAYBACK_SPEED", "1.25"))
+          src = "build/captions.ass"
+          dst = "build/captions_fast.ass"
+          def to_sec(ts):
+              h, m, s = ts.split(":")
+              return int(h) * 3600 + int(m) * 60 + float(s)
+          def fmt_ts(sec):
+              sec = max(0.0, sec)
+              h = int(sec // 3600)
+              m = int((sec % 3600) // 60)
+              s = sec % 60.0
+              return f"{h}:{m:02d}:{s:05.2f}"
+          with open(src, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+          out = []
+          for line in lines:
+              if line.startswith("Dialogue:"):
+                  parts = line.split(",", 9)
+                  if len(parts) >= 10:
+                      parts[1] = fmt_ts(to_sec(parts[1]) / speed)
+                      parts[2] = fmt_ts(to_sec(parts[2]) / speed)
+                      line = ",".join(parts)
+              out.append(line)
+          with open(dst, "w", encoding="utf-8") as f:
+              f.writelines(out)
+          print(f"Rescaled captions to {speed}x -> {dst}")
+          PYEOF
+
+          # Speed up video (setpts=PTS/SPEED) and audio (atempo=SPEED) while burning synced captions
           ffmpeg -y -f concat -safe 0 -i concat.txt -i build/voiceover.mp3 \
-            -vf "ass='build/captions.ass'" \
+            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},ass='build/captions_fast.ass'" \
+            -af "atempo=${PLAYBACK_SPEED}" \
             -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p \
             -c:a aac -b:a 192k -movflags +faststart -shortest \
             build/xray_turbo_1080p.mp4
@@ -193,8 +262,8 @@ jobs:
           MP4_NAME="how-xrays-were-accidentally-discovered-1895-turbo.mp4"
           cp build/xray_turbo_1080p.mp4 "$MP4_NAME"
           gh release create "$TAG" "$MP4_NAME" \
-            --title "How X-Rays Were Accidentally Discovered (1895) — Turbo PBR ⚡" \
-            --notes "Ultra-high-detail zero-human 3D Blender-to-Three.js PBR video rendered across 20 workers x 3 tabs." \
+            --title "How X-Rays Were Accidentally Discovered (1895) — Turbo PBR Fast-Paced (${{ inputs.playback_speed || '1.25' }}x) ⚡" \
+            --notes "Fast-paced (${{ inputs.playback_speed || '1.25' }}x) ultra-high-detail zero-human 3D Blender-to-Three.js PBR video." \
             || gh release upload "$TAG" "$MP4_NAME" --clobber
           echo "mp4_url=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}" >> $GITHUB_OUTPUT
 
