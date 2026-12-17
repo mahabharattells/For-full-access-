@@ -1,0 +1,127 @@
+/**
+ * turbo_pipeline/render_worker.mjs
+ * =================================
+ * Renders a 1/N shard of frames at 1080x1920 using Playwright + Headless Chromium
+ * with LOCAL_TABS parallel tabs per GitHub Actions worker (20 workers x 3 tabs = 60 streams).
+ *
+ * Env:
+ *   WORKER_ID      (0..TOTAL_WORKERS-1)
+ *   TOTAL_WORKERS  (default 20)
+ *   LOCAL_TABS     (default 3)
+ *   WORK_DIR       (default "build")
+ *   OUT_DIR        (default "chunk_frames")
+ */
+
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import { chromium } from 'playwright';
+
+const WORKER_ID = parseInt(process.env.WORKER_ID || '0', 10);
+const TOTAL_WORKERS = parseInt(process.env.TOTAL_WORKERS || '20', 10);
+const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '3', 10));
+const WORK_DIR = path.resolve(process.env.WORK_DIR || 'build');
+const OUT_DIR = path.resolve(process.env.OUT_DIR || 'chunk_frames');
+
+fs.mkdirSync(OUT_DIR, { recursive: true });
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.glb': 'model/gltf-binary',
+  '.png': 'image/png',
+};
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const cleanUrl = (req.url || '/').split('?')[0];
+      const rel = cleanUrl === '/' ? 'renderer.html' : cleanUrl.replace(/^\/+/, '');
+      const fullPath = path.join(rootDir, rel);
+      if (!fs.existsSync(fullPath)) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ server, port: server.address().port });
+    });
+  });
+}
+
+async function main() {
+  const trackPath = path.join(WORK_DIR, 'camera_track.json');
+  const track = JSON.parse(fs.readFileSync(trackPath, 'utf-8'));
+  const fStart = track.frame_start;
+  const fEnd = track.frame_end;
+  const totalFrames = fEnd - fStart + 1;
+
+  const perWorker = Math.ceil(totalFrames / TOTAL_WORKERS);
+  const myStart = fStart + WORKER_ID * perWorker;
+  const myEnd = Math.min(fEnd, myStart + perWorker - 1);
+
+  if (myStart > fEnd) {
+    console.log(`[Worker ${WORKER_ID}] No frames assigned (${myStart} > ${fEnd}).`);
+    return;
+  }
+
+  console.log(`[Worker ${WORKER_ID}/${TOTAL_WORKERS}] Rendering frames ${myStart}..${myEnd} (${myEnd - myStart + 1} frames) across ${LOCAL_TABS} parallel tabs...`);
+
+  const { server, port } = await startStaticServer(WORK_DIR);
+  const url = `http://127.0.0.1:${port}/renderer.html`;
+
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+      '--disable-dev-shm-usage',
+      '--no-sandbox',
+    ],
+  });
+
+  const allFrames = [];
+  for (let f = myStart; f <= myEnd; f++) allFrames.push(f);
+  let cursor = 0;
+
+  async function runTab(tabIdx) {
+    const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') console.error(`[Tab ${tabIdx}] console.error:`, msg.text());
+    });
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 120000 });
+    await page.waitForFunction(() => window.__TURBO_READY__ === true || window.__TURBO_ERROR__, { timeout: 120000 });
+    const err = await page.evaluate(() => window.__TURBO_ERROR__ || null);
+    if (err) throw new Error(`Renderer init error: ${err}`);
+
+    while (cursor < allFrames.length) {
+      const f = allFrames[cursor++];
+      await page.evaluate((frameNum) => window.renderFrame(frameNum), f);
+      const outPath = path.join(OUT_DIR, `frame_${String(f).padStart(4, '0')}.png`);
+      await page.screenshot({ path: outPath, type: 'png' });
+    }
+    await context.close();
+  }
+
+  const t0 = Date.now();
+  await Promise.all(Array.from({ length: LOCAL_TABS }, (_, idx) => runTab(idx)));
+  const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+  console.log(`[Worker ${WORKER_ID}] Rendered ${allFrames.length} frames in ${elapsed}s!`);
+
+  await browser.close();
+  server.close();
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
