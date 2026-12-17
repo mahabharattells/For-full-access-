@@ -95,6 +95,7 @@ async function main() {
   async function runTab(tabIdx) {
     const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
+      page.setDefaultTimeout(120000);
     page.on('console', (msg) => {
       if (msg.type() === 'error') console.error(`[Tab ${tabIdx}] console.error:`, msg.text());
     });
@@ -107,7 +108,13 @@ async function main() {
       const f = allFrames[cursor++];
       await page.evaluate((frameNum) => window.renderFrame(frameNum), f);
       const outPath = path.join(OUT_DIR, `frame_${String(f).padStart(4, '0')}.png`);
-      await page.screenshot({ path: outPath, type: 'png' });
+      const dataUrl = await page.evaluate(() => {
+          const c = document.querySelector('canvas');
+          if (!c) throw new Error('Canvas not found');
+          return c.toDataURL('image/png');
+        });
+        const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
     }
     await context.close();
   }
