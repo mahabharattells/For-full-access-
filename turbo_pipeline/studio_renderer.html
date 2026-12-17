@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Always Animate — Zack D. Cinema Studio PBR Renderer</title>
+  <style>
+    html, body { margin: 0; padding: 0; overflow: hidden; background: #16495f; width: 1080px; height: 1920px; }
+    canvas { display: block; width: 1080px; height: 1920px; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.168.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.168.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const WIDTH = 1080;
+const HEIGHT = 1920;
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: 'high-performance',
+});
+renderer.setSize(WIDTH, HEIGHT, false);
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+// Crisp Zack D. Films bright teal-cyan studio radial vignette backdrop
+function makeStudioBackdropTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 1024;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(512, 430, 70, 512, 520, 760);
+  grad.addColorStop(0.0, '#44afc9');
+  grad.addColorStop(0.48, '#23738f');
+  grad.addColorStop(0.85, '#124156');
+  grad.addColorStop(1.0, '#09222f');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1024, 1024);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Custom 5-Panel Studio Softbox Lightbox Environment (long specular streaks on brass & steel!)
+function makeStudioSoftboxEnv(pmremGenerator) {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x0b1f29);
+
+  function addPanel(w, h, colorHex, intensity, pos, lookAtPos) {
+    const geo = new THREE.PlaneGeometry(w, h);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(colorHex).multiplyScalar(intensity),
+      side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(pos[0], pos[1], pos[2]);
+    m.lookAt(lookAtPos[0], lookAtPos[1], lookAtPos[2]);
+    envScene.add(m);
+  }
+
+  // Overhead giant warm-white studio diffuser
+  addPanel(8.0, 5.0, 0xfff8ec, 3.2, [0, 6.0, 0.5], [0, 0, 0]);
+  // Right key vertical strip softbox (creates crisp specular highlight along curved brass bell & gears)
+  addPanel(2.4, 6.5, 0xfff2dc, 4.6, [5.5, 2.8, 3.2], [0, 0.4, 0]);
+  // Left cool-cyan vertical rim strip softbox (Zack D. Films signature metallic edge separation)
+  addPanel(2.6, 6.5, 0x9be5ff, 4.0, [-5.5, 2.6, -2.5], [0, 0.4, 0]);
+  // Front-left fill diffuser
+  addPanel(4.5, 3.5, 0xe8f6ff, 1.8, [-3.8, 2.0, 5.2], [0, 0.4, 0]);
+  // Warm walnut desk bounce card below
+  addPanel(10.0, 10.0, 0x3b2414, 0.55, [0, -3.5, 0], [0, 0, 0]);
+
+  const rt = pmremGenerator.fromScene(envScene, 0.025);
+  return rt.texture;
+}
+
+const scene = new THREE.Scene();
+scene.background = makeStudioBackdropTexture();
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = makeStudioSoftboxEnv(pmrem);
+scene.environmentIntensity = 1.35;
+
+const camera = new THREE.PerspectiveCamera(40, WIDTH / HEIGHT, 0.03, 60);
+
+// Zack D. Films 4-point cinema softbox rig with 2048px crisp contact shadows
+const keySoftbox = new THREE.SpotLight(0xfff5e4, 68, 16, Math.PI / 2.6, 0.55, 1.25);
+keySoftbox.position.set(1.65, 2.85, 2.25);
+keySoftbox.castShadow = true;
+keySoftbox.shadow.mapSize.set(2048, 2048);
+keySoftbox.shadow.bias = -0.00025;
+keySoftbox.shadow.normalBias = 0.010;
+scene.add(keySoftbox);
+scene.add(keySoftbox.target);
+keySoftbox.target.position.set(0.0, 0.30, 0.0);
+
+const rimLight = new THREE.DirectionalLight(0xb2ebff, 3.1);
+rimLight.position.set(-2.1, 2.5, -2.0);
+rimLight.castShadow = true;
+rimLight.shadow.mapSize.set(2048, 2048);
+rimLight.shadow.camera.near = 0.2;
+rimLight.shadow.camera.far = 10;
+rimLight.shadow.camera.left = -2.0;
+rimLight.shadow.camera.right = 2.0;
+rimLight.shadow.camera.top = 2.0;
+rimLight.shadow.camera.bottom = -1.0;
+rimLight.shadow.bias = -0.0003;
+scene.add(rimLight);
+
+const frontFill = new THREE.DirectionalLight(0xeef7ff, 1.25);
+frontFill.position.set(-1.4, 1.4, 2.5);
+scene.add(frontFill);
+
+const overheadFill = new THREE.HemisphereLight(0xdaf3ff, 0x4d311c, 0.85);
+scene.add(overheadFill);
+
+const bankerLampLight = new THREE.PointLight(0xffcc70, 1.35, 1.9, 1.6);
+bankerLampLight.position.set(-0.74, 0.30, -0.17);
+scene.add(bankerLampLight);
+
+const highlightLight = new THREE.PointLight(0xff3a2e, 0.0, 1.8, 1.8);
+highlightLight.position.set(0.0, 0.42, 0.25);
+scene.add(highlightLight);
+
+let mixer = null;
+let trackData = null;
+const meshRecords = [];
+
+function upgradeToPhysical(stdMat, overrides) {
+  const phys = new THREE.MeshPhysicalMaterial({
+    name: stdMat.name,
+    color: stdMat.color ? stdMat.color.clone() : new THREE.Color(0xffffff),
+    map: stdMat.map || null,
+    normalMap: stdMat.normalMap || null,
+    normalScale: stdMat.normalScale ? stdMat.normalScale.clone() : new THREE.Vector2(1, 1),
+    roughnessMap: stdMat.roughnessMap || null,
+    metalnessMap: stdMat.metalnessMap || null,
+    roughness: stdMat.roughness !== undefined ? stdMat.roughness : 0.3,
+    metalness: stdMat.metalness !== undefined ? stdMat.metalness : 0.0,
+    emissive: stdMat.emissive ? stdMat.emissive.clone() : new THREE.Color(0x000000),
+    emissiveIntensity: stdMat.emissiveIntensity || 0.0,
+    ...overrides,
+  });
+  return phys;
+}
+
+function upgradeMaterials(root) {
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+
+    if (obj.material) {
+      obj.material = obj.material.clone();
+    }
+    const m = obj.material;
+    if (!m) return;
+    const oname = (obj.name || '').toLowerCase();
+    const mname = (m.name || '').toLowerCase();
+
+    if (m.map) m.map.anisotropy = 8;
+    if (m.normalMap) m.normalMap.anisotropy = 8;
+    if (m.roughnessMap) m.roughnessMap.anisotropy = 8;
+
+    if (mname.includes('marquee_glass') || mname.includes('clearglass')) {
+      obj.material = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0xeafaff),
+        roughness: 0.04,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 2.5,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      });
+      obj.castShadow = false;
+    } else if (mname.includes('amberbottle_glass')) {
+      obj.material = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0x9a440a),
+        roughness: 0.08,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 2.2,
+        transparent: true,
+        opacity: 0.72,
+      });
+    } else if (mname.includes('emeraldbottle_glass')) {
+      obj.material = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(0x106638),
+        roughness: 0.08,
+        metalness: 0.04,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 2.2,
+        transparent: true,
+        opacity: 0.72,
+      });
+    } else if (mname.includes('bellring') || mname.includes('shockwave')) {
+      obj.material = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xffd24d),
+        transparent: true,
+        opacity: 0.80,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      obj.castShadow = false;
+    } else if (mname.includes('tealenamel') || mname.includes('priceflag')) {
+      obj.material = upgradeToPhysical(m, {
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.55,
+      });
+    } else if (mname.includes('ivorykey') || mname.includes('herokeycap5')) {
+      obj.material = upgradeToPhysical(m, {
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.35,
+      });
+    } else if (mname.includes('marble')) {
+      obj.material = upgradeToPhysical(m, {
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.09,
+        envMapIntensity: 1.45,
+      });
+    } else if (mname.includes('brass') || mname.includes('steel') || mname.includes('gold') || mname.includes('silver') || mname.includes('wheeldigit')) {
+      m.envMapIntensity = 1.95;
+    }
+
+    const finalMat = obj.material;
+    const isHousing = oname.startsWith('housing_');
+    meshRecords.push({
+      mesh: obj,
+      nameLower: oname,
+      mat: finalMat,
+      origEmissive: finalMat.emissive ? finalMat.emissive.clone() : new THREE.Color(0x000000),
+      origEmissiveInt: finalMat.emissiveIntensity || 0.0,
+      origOpacity: finalMat.opacity !== undefined ? finalMat.opacity : 1.0,
+      origTransparent: Boolean(finalMat.transparent),
+      isHousing,
+    });
+  });
+}
+
+const COLOR_RED = new THREE.Color(0xff2c22);
+const COLOR_AMBER = new THREE.Color(0xffb41a);
+
+function applyBeatHighlights(frameNum, t) {
+  const beats = trackData.highlights || [];
+  let activeBeat = null;
+  for (const b of beats) {
+    if (frameNum >= b.start_frame && frameNum <= b.end_frame) {
+      activeBeat = b;
+      break;
+    }
+  }
+
+  const cutaway = trackData.housing_cutaway || null;
+  let housingAlpha = 1.0;
+  if (cutaway && frameNum >= cutaway.start_frame && frameNum <= cutaway.end_frame) {
+    const u = (frameNum - cutaway.start_frame) / Math.max(1, cutaway.end_frame - cutaway.start_frame);
+    const dip = Math.sin(u * Math.PI);
+    housingAlpha = 1.0 - 0.78 * dip;
+  }
+
+  const pulse = 0.78 + 0.22 * Math.sin(t * 14.0);
+  let litCount = 0;
+
+  for (const rec of meshRecords) {
+    const m = rec.mat;
+    if (m.emissive) {
+      let matched = false;
+      if (activeBeat && activeBeat.prefixes) {
+        for (const pfx of activeBeat.prefixes) {
+          if (rec.nameLower.startsWith(pfx)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (matched) {
+        const col = activeBeat.color === 'amber' ? COLOR_AMBER : COLOR_RED;
+        m.emissive.copy(col);
+        m.emissiveIntensity = (activeBeat.intensity || 0.62) * pulse;
+        litCount++;
+      } else {
+        m.emissive.copy(rec.origEmissive);
+        m.emissiveIntensity = rec.origEmissiveInt;
+      }
+    }
+
+    if (rec.isHousing && !rec.nameLower.includes('glass')) {
+      if (housingAlpha < 0.99) {
+        m.transparent = true;
+        m.opacity = housingAlpha;
+        m.depthWrite = false;
+      } else {
+        m.transparent = rec.origTransparent;
+        m.opacity = rec.origOpacity;
+        m.depthWrite = true;
+      }
+    }
+  }
+
+  if (litCount > 0 && activeBeat) {
+    highlightLight.color.copy(activeBeat.color === 'amber' ? COLOR_AMBER : COLOR_RED);
+    highlightLight.intensity = 1.85 * pulse;
+  } else {
+    highlightLight.intensity = 0.0;
+  }
+}
+
+async function init() {
+  const resp = await fetch('./camera_track.json');
+  trackData = await resp.json();
+
+  const loader = new GLTFLoader();
+  const gltf = await loader.loadAsync('./scene_turbo.glb');
+  upgradeMaterials(gltf.scene);
+  scene.add(gltf.scene);
+
+  if (gltf.animations && gltf.animations.length > 0) {
+    mixer = new THREE.AnimationMixer(gltf.scene);
+    for (const clip of gltf.animations) {
+      const action = mixer.clipAction(clip);
+      action.play();
+    }
+  }
+
+  window.__TURBO_META__ = {
+    frame_start: trackData.frame_start,
+    frame_end: trackData.frame_end,
+    fps: trackData.fps,
+    total_frames: trackData.frames.length,
+  };
+  window.__TURBO_READY__ = true;
+}
+
+window.renderFrame = function(frameNum) {
+  const idx = Math.max(0, Math.min(trackData.frames.length - 1, frameNum - trackData.frame_start));
+  const fd = trackData.frames[idx];
+  const t = (frameNum - trackData.frame_start) / trackData.fps;
+
+  if (mixer) {
+    mixer.setTime(t);
+  }
+
+  camera.fov = fd.vfov;
+  camera.position.set(fd.pos[0], fd.pos[1], fd.pos[2]);
+  if (fd.target) {
+    camera.lookAt(fd.target[0], fd.target[1], fd.target[2]);
+  }
+  camera.updateProjectionMatrix();
+
+  applyBeatHighlights(frameNum, t);
+
+  renderer.render(scene, camera);
+  renderer.getContext().finish();
+};
+
+window.renderFrameToDataURL = function(frameNum, checkLuma = false) {
+  window.renderFrame(frameNum);
+  const dataUrl = renderer.domElement.toDataURL('image/png');
+  if (!checkLuma) return { dataUrl };
+
+  const gl = renderer.getContext();
+  const buf = new Uint8Array(WIDTH * HEIGHT * 4);
+  gl.readPixels(0, 0, WIDTH, HEIGHT, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+  let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+  for (let i = 0; i < buf.length; i += 64) {
+    sumR += buf[i];
+    sumG += buf[i + 1];
+    sumB += buf[i + 2];
+    cnt++;
+  }
+  return {
+    dataUrl,
+    meanR: +(sumR / cnt).toFixed(1),
+    meanG: +(sumG / cnt).toFixed(1),
+    meanB: +(sumB / cnt).toFixed(1),
+  };
+};
+
+init().catch((err) => {
+  console.error('TURBO_INIT_ERROR:', err);
+  window.__TURBO_ERROR__ = String(err);
+});
+</script>
+</body>
+</html>
