@@ -2,14 +2,7 @@
  * turbo_pipeline/render_worker.mjs
  * =================================
  * Renders a 1/N shard of frames at 1080x1920 using Playwright + Headless Chromium
- * with LOCAL_TABS parallel tabs per GitHub Actions worker (20 workers x 3 tabs = 60 streams).
- *
- * Env:
- *   WORKER_ID      (0..TOTAL_WORKERS-1)
- *   TOTAL_WORKERS  (default 20)
- *   LOCAL_TABS     (default 3)
- *   WORK_DIR       (default "build")
- *   OUT_DIR        (default "chunk_frames")
+ * with direct WebGL PBR rendering and atomic canvas.toDataURL PNG capture.
  */
 
 import fs from 'fs';
@@ -19,7 +12,7 @@ import { chromium } from 'playwright';
 
 const WORKER_ID = parseInt(process.env.WORKER_ID || '0', 10);
 const TOTAL_WORKERS = parseInt(process.env.TOTAL_WORKERS || '20', 10);
-const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '3', 10));
+const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '2', 10));
 const WORK_DIR = path.resolve(process.env.WORK_DIR || 'build');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || 'chunk_frames');
 
@@ -95,7 +88,7 @@ async function main() {
   async function runTab(tabIdx) {
     const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
-      page.setDefaultTimeout(120000);
+    page.setDefaultTimeout(120000);
     page.on('console', (msg) => {
       if (msg.type() === 'error') console.error(`[Tab ${tabIdx}] console.error:`, msg.text());
     });
@@ -104,17 +97,27 @@ async function main() {
     const err = await page.evaluate(() => window.__TURBO_ERROR__ || null);
     if (err) throw new Error(`Renderer init error: ${err}`);
 
+    // Warm-up shader compile once per tab
+    await page.evaluate((f0) => window.renderFrame(f0), myStart);
+
+    let checkedFirst = false;
     while (cursor < allFrames.length) {
       const f = allFrames[cursor++];
-      await page.evaluate((frameNum) => window.renderFrame(frameNum), f);
+      const doCheck = (tabIdx === 0 && !checkedFirst);
+      const res = await page.evaluate(
+        ({ frameNum, checkLuma }) => window.renderFrameToDataURL(frameNum, checkLuma),
+        { frameNum: f, checkLuma: doCheck },
+      );
+      if (doCheck) {
+        checkedFirst = true;
+        console.log(`[Worker ${WORKER_ID}] Frame ${f} brightness check: meanRGB=(${res.meanR}, ${res.meanG}, ${res.meanB})`);
+        if ((res.meanR + res.meanG + res.meanB) < 6.0) {
+          throw new Error(`Rendered frame ${f} is completely black! meanRGB=(${res.meanR}, ${res.meanG}, ${res.meanB})`);
+        }
+      }
       const outPath = path.join(OUT_DIR, `frame_${String(f).padStart(4, '0')}.png`);
-      const dataUrl = await page.evaluate(() => {
-          const c = document.querySelector('canvas');
-          if (!c) throw new Error('Canvas not found');
-          return c.toDataURL('image/png');
-        });
-        const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-        fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+      const b64 = res.dataUrl.slice(res.dataUrl.indexOf(',') + 1);
+      fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
     }
     await context.close();
   }
