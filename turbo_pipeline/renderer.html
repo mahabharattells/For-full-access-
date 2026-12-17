@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Always Animate — Three.js PBR Turbo Studio Renderer</title>
+  <style>
+    html, body { margin: 0; padding: 0; overflow: hidden; background: #04070d; width: 1080px; height: 1920px; }
+    canvas { display: block; width: 1080px; height: 1920px; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.168.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.168.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const WIDTH = 1080;
+const HEIGHT = 1920;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+renderer.setSize(WIDTH, HEIGHT, false);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04070d);
+scene.fog = new THREE.FogExp2(0x050912, 0.065);
+
+// Studio PMREM reflections for crisp brass, copper, steel & glass highlights
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = envTex;
+scene.environmentIntensity = 0.85;
+
+const camera = new THREE.PerspectiveCamera(42, WIDTH / HEIGHT, 0.05, 100);
+
+// Cinematic 3-point + practical Victorian physics lab lights with real soft shadows
+const keyLight = new THREE.SpotLight(0xffdfb0, 26, 16, Math.PI / 3.2, 0.55, 1.4);
+keyLight.position.set(1.8, 3.0, 2.2);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.bias = -0.0004;
+keyLight.shadow.normalBias = 0.015;
+scene.add(keyLight);
+scene.add(keyLight.target);
+keyLight.target.position.set(0, 0.65, 0);
+
+const moonRim = new THREE.DirectionalLight(0x52b8ff, 2.4);
+moonRim.position.set(-2.2, 2.6, -2.5);
+moonRim.castShadow = true;
+moonRim.shadow.mapSize.set(2048, 2048);
+moonRim.shadow.camera.near = 0.5;
+moonRim.shadow.camera.far = 12;
+moonRim.shadow.camera.left = -3.5;
+moonRim.shadow.camera.right = 3.5;
+moonRim.shadow.camera.top = 3.5;
+moonRim.shadow.camera.bottom = -1.5;
+moonRim.shadow.bias = -0.0005;
+scene.add(moonRim);
+
+const pendantLight = new THREE.PointLight(0xffb866, 10.0, 9.0, 1.5);
+pendantLight.position.set(0.0, 2.52, -0.15);
+pendantLight.castShadow = true;
+pendantLight.shadow.mapSize.set(1024, 1024);
+scene.add(pendantLight);
+
+const emeraldLight = new THREE.PointLight(0x26ff80, 3.0, 6.0, 1.5);
+emeraldLight.position.set(0.96, 0.68, 0.04);
+scene.add(emeraldLight);
+
+const fillLight = new THREE.HemisphereLight(0x6da6e8, 0x261a10, 0.55);
+scene.add(fillLight);
+
+// Post-processing: crisp UnrealBloom for glowing plasma, spark arc, X-ray waves & emerald screen
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(WIDTH, HEIGHT), 0.42, 0.35, 0.78);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+let mixer = null;
+let trackData = null;
+let bariumMat = null;
+
+function upgradeMaterials(root) {
+  root.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+
+    const m = obj.material;
+    if (!m) return;
+    const mname = (m.name || obj.name || '').toLowerCase();
+
+    if (mname.includes('bariumfluorescent')) {
+      bariumMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(0x1f5536),
+        emissive: new THREE.Color(0x1eff78),
+        emissiveIntensity: 1.5,
+        roughness: 0.28,
+        metalness: 0.1,
+      });
+      obj.material = bariumMat;
+    } else if (mname.includes('xraycutaway') || mname.includes('xraybox')) {
+      const col = mname.includes('box') ? 0x38f2b8 : 0x24e0ff;
+      obj.material = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(col),
+        emissive: new THREE.Color(col),
+        emissiveIntensity: 0.65,
+        transparent: true,
+        opacity: 0.26,
+        roughness: 0.08,
+        metalness: 0.05,
+        transmission: 0.65,
+        ior: 1.35,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      obj.castShadow = false;
+    } else if (mname.includes('borosilicate') || mname.includes('amberglass') || mname.includes('emeraldglass') || mname.includes('cobaltglass')) {
+      let tint = 0xdcf5ff;
+      if (mname.includes('amber')) tint = 0xf28f29;
+      else if (mname.includes('emerald')) tint = 0x3de594;
+      else if (mname.includes('cobalt')) tint = 0x337afa;
+      obj.material = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(tint),
+        roughness: 0.04,
+        metalness: 0.0,
+        transmission: 0.90,
+        ior: 1.48,
+        thickness: 0.18,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        transparent: true,
+        opacity: 0.92,
+      });
+      obj.castShadow = false;
+    } else if (mname.includes('sparkarc') || mname.includes('anodehotspot') || mname.includes('cathodeplasma') || mname.includes('edisonfilament') || mname.includes('xraywave') || mname.includes('callout')) {
+      m.emissiveIntensity = Math.max(m.emissiveIntensity || 1.0, 2.2);
+      obj.castShadow = false;
+    } else if (mname.includes('brass') || mname.includes('copper') || mname.includes('steel')) {
+      m.envMapIntensity = 1.45;
+    }
+  });
+}
+
+async function init() {
+  const resp = await fetch('./camera_track.json');
+  trackData = await resp.json();
+
+  const loader = new GLTFLoader();
+  const gltf = await loader.loadAsync('./scene_turbo.glb');
+  upgradeMaterials(gltf.scene);
+  scene.add(gltf.scene);
+
+  if (gltf.animations && gltf.animations.length > 0) {
+    mixer = new THREE.AnimationMixer(gltf.scene);
+    for (const clip of gltf.animations) {
+      const action = mixer.clipAction(clip);
+      action.play();
+    }
+  }
+
+  window.__TURBO_META__ = {
+    frame_start: trackData.frame_start,
+    frame_end: trackData.frame_end,
+    fps: trackData.fps,
+    total_frames: trackData.frames.length,
+  };
+  window.__TURBO_READY__ = true;
+}
+
+window.renderFrame = function(frameNum) {
+  const idx = Math.max(0, Math.min(trackData.frames.length - 1, frameNum - trackData.frame_start));
+  const fd = trackData.frames[idx];
+  const t = (frameNum - trackData.frame_start) / trackData.fps;
+
+  if (mixer) {
+    mixer.setTime(t);
+  }
+
+  camera.fov = fd.vfov;
+  camera.position.set(fd.pos[0], fd.pos[1], fd.pos[2]);
+  if (fd.target) {
+    camera.lookAt(fd.target[0], fd.target[1], fd.target[2]);
+  }
+  camera.updateProjectionMatrix();
+
+  emeraldLight.intensity = Math.max(0.5, fd.em_energy * 0.14);
+  if (bariumMat) {
+    bariumMat.emissiveIntensity = Math.max(0.15, fd.scr_emit * 0.48);
+  }
+
+  composer.render();
+};
+
+init().catch((err) => {
+  console.error('TURBO_INIT_ERROR:', err);
+  window.__TURBO_ERROR__ = String(err);
+});
+</script>
+</body>
+</html>
