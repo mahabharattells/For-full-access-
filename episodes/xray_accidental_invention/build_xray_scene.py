@@ -249,6 +249,10 @@ def create_lab_materials():
     mats["liq_amber"] = ck.make_emissive_callout("Mat_LiquidAmber", color=(1.0, 0.52, 0.10, 1.0), strength=1.2)
     mats["liq_cyan"] = ck.make_emissive_callout("Mat_LiquidCyan", color=(0.15, 0.78, 0.95, 1.0), strength=1.3)
     mats["liq_green"] = ck.make_emissive_callout("Mat_LiquidGreen", color=(0.18, 0.92, 0.48, 1.0), strength=1.3)
+    mats["blueprint"] = ck.make_pbr_surface("Mat_BlueprintChart", base_color=(0.08, 0.16, 0.28, 1.0), dark_color=(0.05, 0.10, 0.18, 1.0), roughness=0.55)
+    mats["galvo_dial"] = ck.make_pbr_surface("Mat_GalvoDial", base_color=(0.86, 0.80, 0.66, 1.0), dark_color=(0.76, 0.70, 0.56, 1.0), roughness=0.35)
+    mats["godray"] = ck.make_emissive_callout("Mat_GodRay", color=(0.45, 0.78, 1.0, 1.0), strength=0.35)
+    mats["bunsen_flame"] = ck.make_emissive_callout("Mat_BunsenFlame", color=(0.25, 0.82, 1.0, 1.0), strength=6.5)
     return mats
 
 
@@ -478,6 +482,64 @@ def build_victorian_physics_lab(mats):
             location=(rng.uniform(-2.0, 2.0), rng.uniform(0.6, 2.0), rng.uniform(0.35, 2.2)),
             parent=root,
         )
+
+    # 7. Framed 1895 X-Ray & Crookes Tube Technical Blueprint Wall Chart (crisp back-wall focal detail!)
+    bm_cf = bmesh.new()
+    bmesh.ops.create_cube(bm_cf, size=1.0)
+    bmesh.ops.scale(bm_cf, vec=(1.32, 0.06, 1.02), verts=bm_cf.verts)
+    chart_frame = ck.add_mesh_object("Wall_BlueprintFrame", bm_cf, mat=mats["walnut"], location=(-0.05, 2.38, 2.15), parent=root)
+    ck.finalize_mesh(chart_frame, bevel_width=0.012, bevel_segments=2, subsurf_levels=0)
+    bm_cp = bmesh.new()
+    bmesh.ops.create_cube(bm_cp, size=1.0)
+    bmesh.ops.scale(bm_cp, vec=(1.20, 0.02, 0.90), verts=bm_cp.verts)
+    ck.add_mesh_object("Wall_BlueprintChart", bm_cp, mat=mats["blueprint"], location=(-0.05, 2.34, 2.15), parent=root)
+
+    # 8. Workbench Front Apron + 3 Recessed Drawers with Brass Cup Pulls
+    for dx in (-1.35, 0.0, 1.35):
+        bm_dr = bmesh.new()
+        bmesh.ops.create_cube(bm_dr, size=1.0)
+        bmesh.ops.scale(bm_dr, vec=(1.18, 0.06, 0.24), verts=bm_dr.verts)
+        dr = ck.add_mesh_object(f"Bench_Drawer_{dx:.1f}", bm_dr, mat=mats["mahogany"], location=(dx, -1.42, -0.24), parent=root)
+        ck.finalize_mesh(dr, bevel_width=0.008, bevel_segments=2, subsurf_levels=0)
+        bm_pl = bmesh.new()
+        bmesh.ops.create_cube(bm_pl, size=1.0)
+        bmesh.ops.scale(bm_pl, vec=(0.24, 0.045, 0.045), verts=bm_pl.verts)
+        pl = ck.add_mesh_object(f"Bench_DrawerPull_{dx:.1f}", bm_pl, mat=mats["brass_bright"], location=(dx, -1.46, -0.24), parent=root)
+        ck.finalize_mesh(pl, bevel_width=0.006, bevel_segments=2, subsurf_levels=0)
+
+    # 9. Soft Volumetric Moonlight Window Shafts slanting across lab
+    for gi, gx in enumerate((-1.45, -0.95)):
+        bm_gr = bmesh.new()
+        bmesh.ops.create_cone(bm_gr, cap_ends=False, cap_tris=False, segments=20, radius1=0.35, radius2=0.85, depth=3.6)
+        ck.add_mesh_object(
+            f"Window_GodRay_{gi}", bm_gr, mat=mats["godray"],
+            location=(gx + 0.55, 1.05, 1.55), rotation=(math.radians(52), math.radians(-18), 0), parent=root,
+        )
+
+    # 10. Antique Brass Galvanometer / Voltmeter on front-left of workbench (needle animated in build_scene!)
+    galvo = bpy.data.objects.new("Hero_Galvanometer", None)
+    galvo.location = Vector((-0.62, -0.58, 0.0))
+    galvo.rotation_euler = Euler((0, 0, math.radians(-22)))
+    bpy.context.scene.collection.objects.link(galvo)
+    galvo.parent = root
+    build_lathe_object("Galvo_Base", [(0.004, 0.0), (0.16, 0.006), (0.15, 0.04), (0.12, 0.055)], segments=32, mat=mats["mahogany"], parent=galvo, subsurf=1)
+    build_lathe_object("Galvo_Case", [(0.004, -0.05), (0.135, -0.045), (0.135, 0.045), (0.004, 0.05)], segments=36, mat=mats["brass"], location=(0, 0, 0.18), rotation=(math.radians(90), 0, 0), parent=galvo, subsurf=1)
+    bm_df = bmesh.new()
+    bmesh.ops.create_cone(bm_df, cap_ends=True, cap_tris=False, segments=32, radius1=0.118, radius2=0.118, depth=0.008)
+    ck.add_mesh_object("Galvo_DialFace", bm_df, mat=mats["galvo_dial"], location=(0, -0.046, 0.18), rotation=(math.radians(90), 0, 0), parent=galvo)
+    bm_nd = bmesh.new()
+    bmesh.ops.create_cube(bm_nd, size=1.0)
+    bmesh.ops.scale(bm_nd, vec=(0.008, 0.006, 0.095), verts=bm_nd.verts)
+    bmesh.ops.translate(bm_nd, vec=(0.0, 0.0, 0.042), verts=bm_nd.verts)
+    ck.add_mesh_object("Galvo_Needle", bm_nd, mat=mats["cast_iron"], location=(0, -0.054, 0.17), parent=galvo)
+
+    # 11. Brass Bunsen Burner with Flickering Cyan-Blue Flame (right-front foreground interest!)
+    bunsen = bpy.data.objects.new("Lab_BunsenBurner", None)
+    bunsen.location = Vector((1.42, -0.62, 0.0))
+    bpy.context.scene.collection.objects.link(bunsen)
+    bunsen.parent = root
+    build_lathe_object("Bunsen_Base", [(0.004, 0.0), (0.11, 0.005), (0.10, 0.025), (0.032, 0.045), (0.024, 0.24)], segments=28, mat=mats["brass"], parent=bunsen, subsurf=1)
+    build_lathe_object("Bunsen_Flame", [(0.004, 0.0), (0.024, 0.03), (0.028, 0.08), (0.015, 0.15), (0.002, 0.20)], segments=20, mat=mats["bunsen_flame"], location=(0, 0, 0.24), parent=bunsen, subsurf=1)
 
     return root
 
@@ -721,6 +783,10 @@ def build_fluorescent_screen_and_box(mats):
         "Box_HiddenBrassGear", teeth=14, pitch_r=0.105, thickness=0.028, bore_r=0.030,
         mat=mats["brass_bright"], location=(0.0, 0.0, 0.02), rotation=(0, math.radians(90), 0), parent=box_root,
     )
+    build_gear_mesh(
+        "Box_HiddenPinionGear", teeth=9, pitch_r=0.058, thickness=0.024, bore_r=0.018,
+        mat=mats["copper"], location=(0.0, 0.115, -0.05), rotation=(0, math.radians(90), 0), parent=box_root,
+    )
     bm_cal = bmesh.new()
     bmesh.ops.create_cube(bm_cal, size=1.0)
     bmesh.ops.scale(bm_cal, vec=(0.022, 0.24, 0.032), verts=bm_cal.verts)
@@ -939,47 +1005,93 @@ def build_scene(out_blend_path, preview_dir=None, total_frames=2460, fps=24):
     anode_ring.keyframe_insert(data_path="scale", frame=1)
     anode_ring.keyframe_insert(data_path="scale", frame=F(0.28))
 
-    # 5. 7-ACT CINEMATIC CAMERA CHOREOGRAPHY (9:16 Safe-Zone Framed)
+    # Extra living-lab animations: Galvanometer needle surges, Bunsen flame flickers, Pinion gear counter-spins
+    galvo_needle = bpy.data.objects.get("Galvo_Needle")
+    if galvo_needle:
+        for k in range(0, 48):
+            fr = max(1, int(1 + k * (total_frames - 1) / 47.0))
+            surge = math.radians(-38 + 76 * (0.5 + 0.5 * math.sin(k * 1.15) * math.cos(k * 0.43)))
+            galvo_needle.rotation_euler = Euler((0.0, surge, 0.0))
+            galvo_needle.keyframe_insert(data_path="rotation_euler", frame=fr)
+        ck._set_bezier_ease(galvo_needle, "rotation_euler")
+
+    bunsen_flame = bpy.data.objects.get("Bunsen_Flame")
+    if bunsen_flame:
+        for k in range(0, 64):
+            fr = max(1, int(1 + k * (total_frames - 1) / 63.0))
+            sc_z = 0.85 + 0.30 * (0.5 + 0.5 * math.sin(k * 1.9))
+            sc_xy = 0.92 + 0.16 * (0.5 + 0.5 * math.cos(k * 2.3))
+            bunsen_flame.scale = (sc_xy, sc_xy, sc_z)
+            bunsen_flame.keyframe_insert(data_path="scale", frame=fr)
+
+    pinion_gear = bpy.data.objects.get("Box_HiddenPinionGear")
+    if pinion_gear:
+        pinion_gear.rotation_euler = Euler((0, math.radians(90), 0))
+        pinion_gear.keyframe_insert(data_path="rotation_euler", frame=1)
+        pinion_gear.rotation_euler = Euler((math.radians(-360 * 5), math.radians(90), 0))
+        pinion_gear.keyframe_insert(data_path="rotation_euler", frame=total_frames)
+
+    # 5. MOVIE-GRADE 24-SHOT CONTINUOUS CAMERA CHOREOGRAPHY (NEVER STATIC — DYNAMIC EVERY SECOND!)
     cam, target_empty = ck.create_cine_camera(
         name="CineCam",
-        location=(0.15, -3.55, 1.32),
-        target=(0.08, 0.0, 0.64),
-        lens_mm=46.0,
-        fstop=2.2,
-        use_dof=True,
+        location=(-1.45, -3.55, 1.05),
+        target=(0.0, 0.0, 0.65),
+        lens_mm=38.0,
+        fstop=5.6,
+        use_dof=False,
     )
 
-    cam_keyframes = [
-        # Act 1 (Hook): Establishing push-in toward cardboard-wrapped tube & flickering green screen
-        (1, (0.25, -3.65, 1.38), (0.12, 0.0, 0.64)),
-        (F(0.13), (0.15, -2.75, 1.12), (0.08, 0.0, 0.66)),
-        # Act 2 (Induction Coil & Spark Gap): Smooth sweep left to Ruhmkorff coil
-        (F(0.18), (-1.15, -2.05, 1.05), (-0.95, 0.14, 0.42)),
-        (F(0.28), (-0.65, -1.85, 0.92), (-0.88, 0.14, 0.48)),
-        # Act 3 (Crookes Tube Cutaway Reveal): Tight macro dolly onto glass tube as black shield lifts
-        (F(0.34), (-0.15, -2.40, 1.02), (0.02, 0.0, 0.68)),
-        (F(0.45), (0.22, -2.25, 0.94), (0.06, 0.0, 0.68)),
-        # Act 4 (X-Ray Waves & Emerald Screen): Track across the X-ray beam hitting the glowing screen
-        (F(0.52), (0.58, -2.35, 1.06), (0.62, 0.0, 0.68)),
-        (F(0.61), (0.95, -2.10, 0.98), (1.06, -0.04, 0.68)),
-        # Act 5 (Locked Oak Box X-Ray Scan): Hero angle showing box cutaway + spinning gear + radiograph shadow
-        (F(0.68), (0.42, -2.55, 1.02), (0.72, -0.02, 0.68)),
-        (F(0.79), (0.68, -2.65, 1.12), (0.78, -0.02, 0.68)),
-        # Act 6 (Legacy & Lab Panorama): Pull back revealing full 1895 lab, shelves, microscope & moonlight window
-        (F(0.88), (-0.45, -3.25, 1.48), (0.05, 0.25, 0.78)),
-        # Act 7 (Cinematic Finale Orbit): Hero sweeping arc across entire illuminated workbench
-        (total_frames, (1.05, -3.15, 1.28), (0.02, 0.05, 0.66)),
+    # Format: (frame, cam_pos, target_pos, lens_mm)
+    # 24 choreographed beats (~4.5s apart) with sweeping orbits, low-angle glides, macro tracking & whip-pans!
+    cam_shots = [
+        # ACT 1 (0-14%): Low-angle sweeping establishing glide across dark walnut bench & Bunsen burner -> shrouded Crookes tube
+        (1,       (-1.45, -3.55, 0.95), (-0.15,  0.10, 0.62), 36.0),
+        (F(0.04), (-0.55, -3.10, 1.28), ( 0.05,  0.00, 0.66), 40.0),
+        (F(0.08), ( 0.55, -2.65, 1.05), ( 0.12,  0.00, 0.66), 46.0),
+        (F(0.12), ( 0.95, -2.25, 0.88), ( 0.78, -0.02, 0.68), 52.0),
+
+        # ACT 2 (14-29%): Whip-pan left to Ruhmkorff Induction Coil + crackling spark gap + surging Galvanometer!
+        (F(0.16), (-0.25, -2.20, 1.18), (-0.82, -0.05, 0.44), 48.0),
+        (F(0.20), (-1.55, -1.75, 0.82), (-0.95,  0.10, 0.45), 56.0),
+        (F(0.24), (-0.85, -1.55, 0.72), (-0.65, -0.45, 0.24), 60.0),  # Hero close-up on Galvanometer needle & copper coils
+        (F(0.28), (-1.20, -2.05, 1.32), (-0.42,  0.05, 0.62), 46.0),  # Crane-up following braided HV cable to Crookes cathode
+
+        # ACT 3 (29-46%): 140-degree orbital hero reveal as black cardboard shield lifts & X-ray cutaway exposes glowing tube!
+        (F(0.32), (-0.65, -2.35, 1.08), ( 0.00,  0.00, 0.68), 50.0),
+        (F(0.36), ( 0.05, -2.05, 0.88), ( 0.06,  0.00, 0.68), 58.0),
+        (F(0.40), ( 0.72, -1.95, 1.12), ( 0.08,  0.00, 0.68), 56.0),
+        (F(0.45), ( 0.30, -1.75, 0.76), ( 0.14,  0.00, 0.68), 64.0),  # Tight macro on glowing tungsten anode hotspot
+
+        # ACT 4 (46-61%): Dynamic tracking shot riding alongside pulsing X-ray wave rings into the glowing emerald screen!
+        (F(0.50), ( 0.15, -2.30, 1.02), ( 0.50,  0.00, 0.68), 48.0),
+        (F(0.54), ( 0.68, -2.00, 0.86), ( 0.85, -0.02, 0.68), 54.0),
+        (F(0.58), ( 1.35, -1.90, 1.15), ( 1.08, -0.04, 0.68), 58.0),
+        (F(0.61), ( 0.55, -2.45, 0.92), ( 0.72, -0.02, 0.68), 46.0),
+
+        # ACT 5 (61-82%): Locked Oak Box X-Ray Scan — dramatic low-angle orbit showing cutaway gears & live radiograph shadow!
+        (F(0.65), ( 0.15, -2.25, 0.98), ( 0.68, -0.02, 0.68), 52.0),
+        (F(0.70), ( 0.65, -1.85, 0.82), ( 0.72, -0.02, 0.68), 60.0),  # Macro on spinning brass gear train inside X-ray ghost box
+        (F(0.75), ( 1.25, -2.05, 1.16), ( 0.88, -0.03, 0.68), 52.0),  # Angle showing BOTH spinning gears AND dark screen shadow
+        (F(0.80), ( 0.35, -2.50, 1.28), ( 0.72,  0.00, 0.68), 44.0),
+
+        # ACT 6-7 (82-100%): Grand Victorian Lab Panorama — sweeping crane pull-back & hero orbit revealing blueprint, shelves & moonlit window!
+        (F(0.85), (-0.85, -3.15, 1.48), ( 0.10,  0.40, 0.92), 36.0),
+        (F(0.90), (-1.40, -3.35, 1.65), ( 0.25,  0.65, 1.12), 34.0),  # Full lab reveal: window god-rays, blueprint chart, microscope, shelves
+        (F(0.95), ( 0.45, -3.45, 1.42), ( 0.00,  0.15, 0.75), 36.0),
+        (total_frames, (1.45, -3.10, 1.18), (-0.05, 0.05, 0.68), 38.0),
     ]
 
-    for fr, cloc, tloc in cam_keyframes:
+    for fr, cloc, tloc, lmm in cam_shots:
         cam.location = Vector(cloc)
         cam.keyframe_insert(data_path="location", frame=fr)
         target_empty.location = Vector(tloc)
         target_empty.keyframe_insert(data_path="location", frame=fr)
+        cam.data.lens = lmm
+        cam.data.keyframe_insert(data_path="lens", frame=fr)
 
     ck._set_bezier_ease(cam, "location")
     ck._set_bezier_ease(target_empty, "location")
-    ck.add_micro_handheld_drift(cam, strength=0.012, scale=22.0)
+    ck.add_micro_handheld_drift(cam, strength=0.016, scale=18.0)
 
     # 6. Optional 4-keyframe fast preview render (for visual QA)
     if preview_dir:
