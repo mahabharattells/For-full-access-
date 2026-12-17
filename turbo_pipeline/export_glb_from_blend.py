@@ -522,6 +522,110 @@ def _make_plaster_pbr(name, c_dark, c_light, size=512, seed=31):
     return {"albedo": _make_blender_image(name, rgb), "normal": _height_to_normal_image(name + "_NRM", pat, strength=1.2), "rough": None}
 
 
+def _make_marble_tex(name, size=512, seed=41):
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    warp = _fbm(size, size, base_freq=5, octaves=5, seed=seed)
+    veins = np.abs(np.sin((x * 3.5 + y * 2.2 + warp * 4.5) * math.pi))
+    veins = np.power(veins, 0.25)
+    c_vein = np.array([0.48, 0.50, 0.52], dtype=np.float32)
+    c_base = np.array([0.90, 0.88, 0.84], dtype=np.float32)
+    rgb = c_vein[None, None, :] * (1.0 - veins[:, :, None]) + c_base[None, None, :] * veins[:, :, None]
+    return _make_blender_image(name, rgb)
+
+
+def _make_woven_ribbon_tex(name, size=512):
+    """Woven carbon-cloth ink ribbon texture (inspired by Zack D. Films macro ribbon)."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    wx = 0.5 + 0.5 * np.sin(x * 160.0 * math.pi)
+    wy = 0.5 + 0.5 * np.sin(y * 160.0 * math.pi)
+    weave = np.clip(0.45 * wx + 0.45 * wy + 0.15 * _fbm(size, size, 16, 3, seed=61), 0.0, 1.0)
+    c0 = np.array([0.025, 0.028, 0.036], dtype=np.float32)
+    c1 = np.array([0.11, 0.12, 0.145], dtype=np.float32)
+    rgb = c0[None, None, :] * (1.0 - weave[:, :, None]) + c1[None, None, :] * weave[:, :, None]
+    # Classic vintage red bottom stripe along lower 25% of ribbon
+    red_band = (y < 0.28).astype(np.float32)
+    rgb = rgb * (1.0 - 0.72 * red_band[:, :, None]) + np.array([0.42, 0.06, 0.05], dtype=np.float32) * (0.72 * red_band[:, :, None])
+    return _make_blender_image(name, rgb)
+
+
+def _make_receipt_paper_tex(name, size=512):
+    """Crisp printed receipt roll paper with stamped ledger rows."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    paper = _fbm(size, size, base_freq=14, octaves=3, seed=81)
+    rgb = np.zeros((size, size, 3), dtype=np.float32)
+    rgb[:, :, 0] = 0.94 - 0.04 * paper
+    rgb[:, :, 1] = 0.91 - 0.04 * paper
+    rgb[:, :, 2] = 0.84 - 0.05 * paper
+    # Printed dark ledger lines & price blocks
+    row_band = (np.abs((y * 14.0) % 1.0 - 0.5) < 0.11).astype(np.float32)
+    left_txt = ((x > 0.10) & (x < 0.52) & (row_band > 0.5)).astype(np.float32)
+    right_amt = ((x > 0.66) & (x < 0.88) & (row_band > 0.5)).astype(np.float32)
+    # Dashed break per character
+    char_gap = (np.sin(x * 110.0) > -0.35).astype(np.float32)
+    ink = np.clip((left_txt + right_amt) * char_gap, 0.0, 1.0)
+    # Divider line near top
+    div = ((np.abs(y - 0.82) < 0.008) & (x > 0.08) & (x < 0.92)).astype(np.float32)
+    ink = np.clip(ink + div, 0.0, 1.0)
+    rgb = rgb * (1.0 - 0.82 * ink[:, :, None]) + np.array([0.08, 0.09, 0.12], dtype=np.float32) * (0.82 * ink[:, :, None])
+    return _make_blender_image(name, rgb)
+
+
+def _make_price_flag_tex(name, size=512):
+    """Vintage antique brass-bordered enamel price flag showing bold '$5'."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    pat = _fbm(size, size, base_freq=10, octaves=3, seed=91)
+    # Deep forest-charcoal enamel plate
+    rgb = np.zeros((size, size, 3), dtype=np.float32)
+    rgb[:, :, 0] = 0.05 + 0.03 * pat
+    rgb[:, :, 1] = 0.11 + 0.04 * pat
+    rgb[:, :, 2] = 0.10 + 0.03 * pat
+
+    # Brass decorative border
+    border = (
+        (x < 0.06) | (x > 0.94) | (y < 0.08) | (y > 0.92)
+        | ((x > 0.09) & (x < 0.11) & (y > 0.11) & (y < 0.89))
+        | ((x > 0.89) & (x < 0.91) & (y > 0.11) & (y < 0.89))
+        | ((y > 0.11) & (y < 0.13) & (x > 0.09) & (x < 0.91))
+        | ((y > 0.87) & (y < 0.89) & (x > 0.09) & (x < 0.91))
+    ).astype(np.float32)
+    rgb = rgb * (1.0 - border[:, :, None]) + np.array([0.85, 0.68, 0.28], dtype=np.float32) * border[:, :, None]
+
+    # Crisp '$' symbol on left (x in 0.22..0.44)
+    s_bar = ((np.abs(x - 0.33) < 0.022) & (y > 0.22) & (y < 0.78)).astype(np.float32)
+    s_top = ((x > 0.23) & (x < 0.43) & (y > 0.65) & (y < 0.72)).astype(np.float32)
+    s_mid = ((x > 0.23) & (x < 0.43) & (y > 0.47) & (y < 0.53)).astype(np.float32)
+    s_bot = ((x > 0.23) & (x < 0.43) & (y > 0.28) & (y < 0.35)).astype(np.float32)
+    s_ul = ((x > 0.23) & (x < 0.29) & (y > 0.47) & (y < 0.72)).astype(np.float32)
+    s_lr = ((x > 0.37) & (x < 0.43) & (y > 0.28) & (y < 0.53)).astype(np.float32)
+
+    # Crisp '5' numeral on right (x in 0.52..0.78)
+    n_top = ((x > 0.52) & (x < 0.78) & (y > 0.68) & (y < 0.76)).astype(np.float32)
+    n_ul = ((x > 0.52) & (x < 0.59) & (y > 0.48) & (y < 0.76)).astype(np.float32)
+    n_mid = ((x > 0.52) & (x < 0.78) & (y > 0.47) & (y < 0.55)).astype(np.float32)
+    n_lr = ((x > 0.71) & (x < 0.78) & (y > 0.24) & (y < 0.55)).astype(np.float32)
+    n_bot = ((x > 0.52) & (x < 0.78) & (y > 0.24) & (y < 0.32)).astype(np.float32)
+
+    glyph = np.clip(s_bar + s_top + s_mid + s_bot + s_ul + s_lr + n_top + n_ul + n_mid + n_lr + n_bot, 0.0, 1.0)
+    rgb = rgb * (1.0 - glyph[:, :, None]) + np.array([0.97, 0.94, 0.84], dtype=np.float32) * glyph[:, :, None]
+    return _make_blender_image(name, rgb)
+
+
+def _make_wheel_digits_tex(name, size=512):
+    """Engraved brass adding-wheel perimeter band with 10 crisp division ticks."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
+    base = _fbm(size, size, base_freq=10, octaves=3, seed=95)
+    rgb = np.zeros((size, size, 3), dtype=np.float32)
+    rgb[:, :, 0] = 0.78 + 0.12 * base
+    rgb[:, :, 1] = 0.62 + 0.10 * base
+    rgb[:, :, 2] = 0.26 + 0.07 * base
+    # 10 dark engraved tick grooves & numeral blocks
+    ticks = (np.abs((x * 10.0) % 1.0 - 0.5) > 0.45).astype(np.float32)
+    center_band = ((y > 0.28) & (y < 0.72) & (np.abs((x * 10.0) % 1.0 - 0.5) < 0.18)).astype(np.float32)
+    ink = np.clip(ticks + 0.85 * center_band, 0.0, 1.0)
+    rgb = rgb * (1.0 - 0.82 * ink[:, :, None]) + np.array([0.07, 0.05, 0.03], dtype=np.float32) * (0.82 * ink[:, :, None])
+    return _make_blender_image(name, rgb)
+
+
 def _make_blueprint_chart_tex(name, size=512):
     y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
     paper = _fbm(size, size, base_freq=10, octaves=4, seed=1895)
