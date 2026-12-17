@@ -6,7 +6,7 @@ on:
       local_tabs:
         description: "Parallel Chromium tabs per worker (3 = fastest on 4-core runner, 2 = lower RAM)"
         required: false
-        default: "3"
+        default: "2"
       privacy_status:
         description: "YouTube upload privacy"
         required: false
@@ -119,7 +119,7 @@ jobs:
         env:
           WORKER_ID: ${{ matrix.worker }}
           TOTAL_WORKERS: "20"
-          LOCAL_TABS: ${{ inputs.local_tabs || '3' }}
+          LOCAL_TABS: ${{ inputs.local_tabs || '2' }}
           WORK_DIR: build
           OUT_DIR: chunk_frames
         run: |
