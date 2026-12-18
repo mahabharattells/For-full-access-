@@ -418,8 +418,8 @@ def build_scene(out_blend):
     # ==========================================================================
     make_box("Desk_WalnutTop", (2.8, 1.9, 0.065), loc=(0.0, 0.05, -0.0325), mat=m_walnut, bevel=0.008)
     make_box("Desk_FrontTrim", (2.82, 0.028, 0.072), loc=(0.0, -0.89, -0.036), mat=m_brass, bevel=0.003)
-    make_box("Desk_BrassInlayL", (0.012, 1.75, 0.004), loc=(-0.52, 0.05, 0.001), mat=m_brass_bright, bevel=0.001)
-    make_box("Desk_BrassInlayR", (0.012, 1.75, 0.004), loc=(0.52, 0.05, 0.001), mat=m_brass_bright, bevel=0.001)
+    make_box("Desk_BrassInlayL", (0.012, 1.75, 0.004), loc=(-0.62, 0.05, 0.001), mat=m_brass_bright, bevel=0.001)
+    make_box("Desk_BrassInlayR", (0.012, 1.75, 0.004), loc=(0.62, 0.05, 0.001), mat=m_brass_bright, bevel=0.001)
 
     # --- 1900s GENERAL STORE / APOTHECARY COUNTER PROPS (SAFE OUTSIDE ORBIT RADIUS) ---
     # Left Counter: Vintage Green-Glass Banker's Lamp (warm studio accent)
@@ -1300,7 +1300,7 @@ def build_scene(out_blend):
         {"name": "Beat7_CarryPawl", "start_frame": F(0.510), "end_frame": F(0.578), "color": "amber", "intensity": 0.72, "prefixes": ["carrypawl_"]},
         {"name": "Beat8_DrawerLatchSpring", "start_frame": F(0.592), "end_frame": F(0.665), "color": "red", "intensity": 0.68, "prefixes": ["drawerspring_", "latch_"]},
         {"name": "Beat9_BrassBell", "start_frame": F(0.680), "end_frame": F(0.748), "color": "amber", "intensity": 0.55, "prefixes": ["bell_", "bellhammer_"]},
-        {"name": "Beat10_ReceiptUnit", "start_frame": F(0.762), "end_frame": F(0.838), "color": "red", "intensity": 0.60, "prefixes": ["receipt_"]},
+        {"name": "Beat10_ReceiptUnit", "start_frame": F(0.762), "end_frame": F(0.838), "color": "red", "intensity": 0.60, "prefixes": ["tablestamp_"]},
         {"name": "Beat11_ChainRecap", "start_frame": F(0.855), "end_frame": F(0.915), "color": "amber", "intensity": 0.55, "prefixes": ["herokey_", "heroflag_", "sectorgear_", "bellhammer_", "latch_"]},
     ]
     hl_payload = {
@@ -1312,6 +1312,21 @@ def build_scene(out_blend):
     with open(hl_path, "w", encoding="utf-8") as hfp:
         json.dump(hl_payload, hfp, indent=2)
     print(f"[BuildCashRegister] Wrote {len(highlights)} highlight beats -> {hl_path}")
+
+    # UNIVERSAL END-OF-TIMELINE HOLD PASS (prevents glTF short-clip vanishing in Three.js!)
+    hold_frame = total_frames + 10
+    held_count = 0
+    for _obj in bpy.data.objects:
+        if _obj.animation_data and _obj.animation_data.action:
+            _act = _obj.animation_data.action
+            for _fc in _act.fcurves:
+                if _fc.keyframe_points:
+                    _last_kp = max(_fc.keyframe_points, key=lambda kp: kp.co.x)
+                    if _last_kp.co.x < hold_frame:
+                        _kp = _fc.keyframe_points.insert(hold_frame, _last_kp.co.y)
+                        _kp.interpolation = "LINEAR"
+                        held_count += 1
+    print(f"[BuildCashRegister] Extended {held_count} fcurves with end-of-timeline hold at frame {hold_frame}")
 
     bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out_blend))
     print(f"[BuildCashRegister] Saved {out_blend} ({len(bpy.data.objects)} objects, {total_frames} frames @ {fps} fps)")

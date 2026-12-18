@@ -12,7 +12,7 @@ import { chromium } from 'playwright';
 
 const WORKER_ID = parseInt(process.env.WORKER_ID || '0', 10);
 const TOTAL_WORKERS = parseInt(process.env.TOTAL_WORKERS || '20', 10);
-const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '3', 10));
+const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '2', 10));
 const WORK_DIR = path.resolve(process.env.WORK_DIR || 'build');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || 'chunk_frames');
 
@@ -88,7 +88,7 @@ async function main() {
   const renderStartMs = Date.now();
 
   async function runTab(tabIdx) {
-    const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
+    const context = await browser.newContext({ viewport: { width: 720, height: 1280 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
     page.setDefaultTimeout(120000);
     page.on('console', (msg) => {

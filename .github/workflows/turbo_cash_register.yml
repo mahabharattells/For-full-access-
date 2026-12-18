@@ -139,7 +139,7 @@ jobs:
         env:
           WORKER_ID: ${{ matrix.worker }}
           TOTAL_WORKERS: "20"
-          LOCAL_TABS: ${{ inputs.local_tabs || '3' }}
+          LOCAL_TABS: ${{ inputs.local_tabs || '2' }}
           WORK_DIR: build
           OUT_DIR: chunk_frames
         run: |
@@ -245,7 +245,7 @@ jobs:
           PYEOF
 
           ffmpeg -y -f concat -safe 0 -i concat.txt -i build/voiceover.mp3 \
-            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},eq=contrast=1.04:saturation=1.07,ass='build/captions_fast.ass'" \
+            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},scale=1080:1920:flags=lanczos,eq=contrast=1.04:saturation=1.07,ass='build/captions_fast.ass'" \
             -af "atempo=${PLAYBACK_SPEED}" \
             -c:v libx264 -preset medium -crf 20 -maxrate 6M -bufsize 12M -pix_fmt yuv420p \
             -c:a aac -b:a 192k -movflags +faststart -shortest \
