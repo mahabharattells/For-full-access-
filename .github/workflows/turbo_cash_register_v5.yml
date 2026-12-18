@@ -1,0 +1,302 @@
+name: Turbo Studio PBR Render v5 — Mechanical Cash Register (20 Workers)
+
+on:
+  workflow_dispatch:
+    inputs:
+      fps:
+        description: "Render FPS (30 = matches Zack D. Films & 2x faster, 60 = ultra-smooth)"
+        required: false
+        default: "30"
+        type: choice
+        options:
+          - "30"
+          - "60"
+      local_tabs:
+        description: "Parallel Chromium tabs per worker (4 = turbo SwiftShader)"
+        required: false
+        default: "4"
+      playback_speed:
+        description: "Playback speed multiplier for snappy Shorts pacing (e.g. 1.0, 1.15, 1.25)"
+        required: false
+        default: "1.15"
+      reuse_run_id:
+        description: "Optional completed run ID to reuse already-rendered chunks (~45s fast restitch)"
+        required: false
+        default: ""
+      privacy_status:
+        description: "YouTube upload privacy"
+        required: false
+        default: "public"
+        type: choice
+        options:
+          - public
+          - unlisted
+          - private
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  BLENDER_VERSION: "4.2.3"
+  VIDEO_FPS: ${{ inputs.fps || '30' }}
+
+jobs:
+  prepare-and-export-glb:
+    if: ${{ inputs.reuse_run_id == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender ${{ env.BLENDER_VERSION }}
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: /tmp/blender-bin
+          key: blender-linux-${{ env.BLENDER_VERSION }}
+
+      - name: Install Blender ${{ env.BLENDER_VERSION }} LTS
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/blender-bin
+          curl -fsSL "https://download.blender.org/release/Blender4.2/blender-${BLENDER_VERSION}-linux-x64.tar.xz" -o /tmp/blender.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp/blender-bin --strip-components=1
+          rm -f /tmp/blender.tar.xz
+
+      - name: Install ffmpeg, TTS engines & fonts
+        run: |
+          echo "/tmp/blender-bin" >> $GITHUB_PATH
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng fonts-dejavu-core fonts-dejavu-extra libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1
+          python3 -m pip install --quiet edge-tts gTTS numpy pillow
+          /tmp/blender-bin/*/python/bin/python3* -m pip install --quiet pillow || true
+
+      - name: Stage 1 — Prepare 12-Beat Narration, Mechanical Foley + Brass Bell & Captions
+        run: |
+          python3 episodes/mechanical_cash_register/prepare_episode.py build
+
+      - name: Stage 2 — Build Blender Mechanical Cash Register & Export Textured GLB + Highlights
+        run: |
+          PYTHONPATH="$PWD" blender -b -P episodes/mechanical_cash_register/build_cash_register_scene.py -- build/episode.blend none
+          blender -b build/episode.blend -P turbo_pipeline/export_glb_from_blend.py -- build/scene_turbo.glb build/camera_track.json
+          cp turbo_pipeline/studio_renderer.html build/renderer.html
+          ls -lh build/
+
+      - name: Upload Turbo GLB Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: cash-register-glb-bundle
+          path: |
+            build/scene_turbo.glb
+            build/camera_track.json
+            build/renderer.html
+            build/episode_plan.json
+            build/voiceover.mp3
+            build/word_timings.json
+            build/captions.ass
+          retention-days: 3
+
+  render-chunks:
+    name: Studio Worker ${{ matrix.worker }} / 20
+    if: ${{ inputs.reuse_run_id == '' }}
+    needs: prepare-and-export-glb
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-v1-${{ runner.os }}
+
+      - name: Install Playwright & Chromium + FFmpeg
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: Download Turbo GLB Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: cash-register-glb-bundle
+          path: build
+
+      - name: Render 1080x1920 Zack D. Studio PBR Frames & Encode Chunk MP4
+        env:
+          WORKER_ID: ${{ matrix.worker }}
+          TOTAL_WORKERS: "20"
+          LOCAL_TABS: ${{ inputs.local_tabs || '4' }}
+          WORK_DIR: build
+          OUT_DIR: chunk_frames
+        run: |
+          node turbo_pipeline/render_worker.mjs
+          W=$(printf "%02d" ${{ matrix.worker }})
+          FIRST=$(ls chunk_frames/frame_*.jpg | sort | head -n 1 | grep -oE '[0-9]+' | sed 's/^0*//')
+          ffmpeg -y -framerate "${{ env.VIDEO_FPS }}" -start_number "$FIRST" \
+            -i "chunk_frames/frame_%04d.jpg" \
+            -c:v libx264 -preset superfast -crf 18 -pix_fmt yuv420p "chunk_${W}.mp4"
+          ls -lh "chunk_${W}.mp4"
+
+      - name: Upload Video Chunk
+        uses: actions/upload-artifact@v4
+        with:
+          name: cash-register-chunk-${{ matrix.worker }}
+          path: chunk_*.mp4
+          retention-days: 2
+
+  assemble-and-publish:
+    if: ${{ always() && (inputs.reuse_run_id != '' || (needs.prepare-and-export-glb.result == 'success' && needs.render-chunks.result == 'success')) }}
+    needs: [prepare-and-export-glb, render-chunks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install FFmpeg & DejaVu fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-dejavu-extra
+
+      - name: Download Turbo Bundle (current run)
+        if: ${{ inputs.reuse_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cash-register-glb-bundle
+          path: build
+
+      - name: Download all 20 Video Chunks (current run)
+        if: ${{ inputs.reuse_run_id == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cash-register-chunk-*
+          path: chunks
+          merge-multiple: true
+
+      - name: Download Turbo Bundle (reused run ${{ inputs.reuse_run_id }})
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cash-register-glb-bundle
+          path: build
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.reuse_run_id }}
+
+      - name: Download all 20 Video Chunks (reused run ${{ inputs.reuse_run_id }})
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cash-register-chunk-*
+          path: chunks
+          merge-multiple: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.reuse_run_id }}
+
+      - name: Stitch 20 Chunks + Speedup + Mixed Foley Audio + Synced Captions
+        env:
+          PLAYBACK_SPEED: ${{ inputs.playback_speed || '1.15' }}
+        run: |
+          ls chunks/chunk_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > concat.txt
+          cat concat.txt
+
+          python3 - << 'PYEOF'
+          import os
+          speed = float(os.environ.get("PLAYBACK_SPEED", "1.15"))
+          src = "build/captions.ass"
+          dst = "build/captions_fast.ass"
+          def to_sec(ts):
+              h, m, s = ts.split(":")
+              return int(h) * 3600 + int(m) * 60 + float(s)
+          def fmt_ts(sec):
+              sec = max(0.0, sec)
+              h = int(sec // 3600)
+              m = int((sec % 3600) // 60)
+              s = sec % 60.0
+              return f"{h}:{m:02d}:{s:05.2f}"
+          with open(src, "r", encoding="utf-8") as f:
+              lines = f.readlines()
+          out = []
+          for line in lines:
+              if line.startswith("Dialogue:"):
+                  parts = line.split(",", 9)
+                  if len(parts) >= 10:
+                      parts[1] = fmt_ts(to_sec(parts[1]) / speed)
+                      parts[2] = fmt_ts(to_sec(parts[2]) / speed)
+                      line = ",".join(parts)
+              out.append(line)
+          with open(dst, "w", encoding="utf-8") as f:
+              f.writelines(out)
+          print(f"Rescaled captions to {speed}x -> {dst}")
+          PYEOF
+
+          ffmpeg -y -f concat -safe 0 -i concat.txt -i build/voiceover.mp3 \
+            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},scale=1080:1920:flags=lanczos,eq=contrast=1.04:saturation=1.07,ass='build/captions_fast.ass'" \
+            -af "atempo=${PLAYBACK_SPEED}" \
+            -c:v libx264 -preset veryfast -crf 20 -maxrate 6M -bufsize 12M -pix_fmt yuv420p \
+            -c:a aac -b:a 192k -movflags +faststart -shortest \
+            build/cash_register_main_1080p.mp4
+
+          # Append 4s Ken Burns reveal of the REAL ca. 1900 National Cash Register photo!
+          REAL_CARD="episodes/mechanical_cash_register/assets/real_register_finale_card.jpg"
+          if [ -f "$REAL_CARD" ]; then
+            ffmpeg -y -loop 1 -i "$REAL_CARD" -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 \
+              -t 4.0 \
+              -vf "scale=1180:-1,zoompan=z='min(zoom+0.0008,1.08)':d=120:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1080x1920:fps=${VIDEO_FPS},fade=t=in:st=0:d=0.4,fade=t=out:st=3.5:d=0.5,format=yuv420p" \
+              -c:v libx264 -preset veryfast -crf 20 -c:a aac -b:a 192k -shortest \
+              build/real_register_outro.mp4
+            printf "file 'build/cash_register_main_1080p.mp4'\nfile 'build/real_register_outro.mp4'\n" > finale_concat.txt
+            ffmpeg -y -f concat -safe 0 -i finale_concat.txt -c copy -movflags +faststart \
+              build/cash_register_turbo_1080p.mp4
+          else
+            mv build/cash_register_main_1080p.mp4 build/cash_register_turbo_1080p.mp4
+          fi
+          ls -lh build/cash_register_turbo_1080p.mp4
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 build/cash_register_turbo_1080p.mp4
+
+      - name: Upload Final MP4 as GitHub Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-cash-register-turbo-mp4
+          path: build/cash_register_turbo_1080p.mp4
+          retention-days: 30
+
+      - name: Publish MP4 to GitHub Releases
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="cash-register-turbo-$(date -u +%Y-%m-%d)"
+          MP4_NAME="how-you-accidentally-invented-the-mechanical-cash-register.mp4"
+          cp build/cash_register_turbo_1080p.mp4 "$MP4_NAME"
+          gh release create "$TAG" "$MP4_NAME" \
+            --title "How You Accidentally Invented the Mechanical Cash Register ⚙️🔔 (${{ env.VIDEO_FPS }}fps, ${{ inputs.playback_speed || '1.15' }}x)" \
+            --notes "Hybrid Zack D. Films studio PBR realism x 12-beat accidental-invention storytelling with glowing active-part callouts and synchronized mechanical foley." \
+            || gh release upload "$TAG" "$MP4_NAME" --clobber
+          echo "mp4_url=https://github.com/${{ github.repository }}/releases/download/${TAG}/${MP4_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Upload to YouTube (Webhook or OAuth)
+        env:
+          YT_WEBHOOK_URL: ${{ secrets.YT_WEBHOOK_URL || secrets.YT_WEHBOOK_URL }}
+          YT_WEBHOOK_SECRET: ${{ secrets.YT_WEBHOOK_SECRET }}
+          RELEASE_MP4_URL: ${{ steps.release.outputs.mp4_url }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY_STATUS: ${{ inputs.privacy_status || 'public' }}
+        run: |
+          python3 pipeline/youtube_upload.py build build/cash_register_turbo_1080p.mp4
