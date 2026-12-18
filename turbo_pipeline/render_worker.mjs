@@ -12,7 +12,7 @@ import { chromium } from 'playwright';
 
 const WORKER_ID = parseInt(process.env.WORKER_ID || '0', 10);
 const TOTAL_WORKERS = parseInt(process.env.TOTAL_WORKERS || '20', 10);
-const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '2', 10));
+const LOCAL_TABS = Math.max(1, parseInt(process.env.LOCAL_TABS || '3', 10));
 const WORK_DIR = path.resolve(process.env.WORK_DIR || 'build');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || 'chunk_frames');
 
@@ -84,6 +84,8 @@ async function main() {
   const allFrames = [];
   for (let f = myStart; f <= myEnd; f++) allFrames.push(f);
   let cursor = 0;
+  let completed = 0;
+  const renderStartMs = Date.now();
 
   async function runTab(tabIdx) {
     const context = await browser.newContext({ viewport: { width: 1080, height: 1920 }, deviceScaleFactor: 1 });
@@ -115,9 +117,19 @@ async function main() {
           throw new Error(`Rendered frame ${f} is completely black! meanRGB=(${res.meanR}, ${res.meanG}, ${res.meanB})`);
         }
       }
-      const outPath = path.join(OUT_DIR, `frame_${String(f).padStart(4, '0')}.png`);
+      const outPath = path.join(OUT_DIR, `frame_${String(f).padStart(4, '0')}.jpg`);
       const b64 = res.dataUrl.slice(res.dataUrl.indexOf(',') + 1);
       fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+      completed++;
+      if (completed === 1 || completed % 10 === 0 || completed === allFrames.length) {
+        const dtSec = Math.max(0.1, (Date.now() - renderStartMs) / 1000);
+        const fpsNow = (completed / dtSec).toFixed(2);
+        const remSec = Math.round((allFrames.length - completed) / Math.max(0.01, completed / dtSec));
+        const pct = ((completed / allFrames.length) * 100).toFixed(1);
+        const mm = Math.floor(remSec / 60);
+        const ss = String(remSec % 60).padStart(2, '0');
+        console.log(`[Worker ${String(WORKER_ID).padStart(2, '0')}] ${completed}/${allFrames.length} frames (${pct}%) | ${fpsNow} fps | ETA ${mm}m ${ss}s`);
+      }
     }
     await context.close();
   }

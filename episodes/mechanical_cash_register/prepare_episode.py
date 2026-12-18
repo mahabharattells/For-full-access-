@@ -31,39 +31,41 @@ from director import synthesize_voice_and_timings, write_ass_captions
 
 # 12 chained Problem -> Invention beats (Video 2 storytelling style, zero humans)
 NARRATION = (
-    # Beat 1 (0.00 - 0.08): Hook & Open Cash Box Problem
-    "Imagine you run a busy shop in 1879. Every time a sale happens, coins drop into an open wooden box, "
-    "and by closing time, half your money has mysteriously vanished. "
+    # Beat 1 (0.00 - 0.08): Hook & Open Cash Box Problem (funny 1879 shopkeeper)
+    "Picture this: you run a busy shop in 1879. Customers toss shiny coins into your open wooden box all day, "
+    "yet by closing time, half your profits vanish and your cashier suddenly walks with suspiciously jingling pockets. "
     # Beat 2 (0.08 - 0.16): Key & Steel Lever
-    "So you build a spring-loaded ivory key connected to a pivoted steel lever. Now every single sale has to be pressed in. "
+    "Time to outsmart sticky fingers. First, you bolt down a spring-loaded ivory key linked to a pivoted steel lever. "
+    "Now nobody touches a single dime without punching the sale in. "
     # Beat 3 (0.16 - 0.24): Push Rod & $5 Pop-Up Flag
-    "Next, attach a vertical push rod with a brass price flag on top. Press the five-dollar key, and the flag shoots up high "
-    "so everyone in the room sees the exact price. "
+    "Still too sneaky? Attach a vertical steel rod topped with a gleaming brass price flag. "
+    "Smack the five-dollar key, and boom — the flag rockets up so the entire shop sees the exact price. "
     # Beat 4 (0.24 - 0.32): Full Keyboard & Flag Bank (Domino Pop)
-    "One price is not enough, so you line up a full bank of numbered keys, each snapping up its own matching price flag. "
+    "Unless every single item costs five bucks, you need options — so you line up a full bank of engraved keys, "
+    "each snapping up its own matching price flag like mechanical dominoes. "
     # Beat 5 (0.32 - 0.41): Stepped Sector Gear
-    "The flags drop back down and you still do not know your daily total. So you place a curved toothed sector gear underneath. "
-    "Higher value keys push the sector further, turning every button press into exact mechanical rotation. "
+    "Great, everyone saw the flags — then they dropped back down and you still forgot your daily total. "
+    "Slide a curved brass sector gear underneath: bigger keys swing it farther, turning every tap into exact rotation. "
     # Beat 6 (0.41 - 0.50): Engraved Brass Adding Wheels
-    "Mesh that sector gear with a row of numbered brass counting wheels. Every keypress clicks the wheels forward, "
-    "automatically adding up every dollar all day long. "
+    "Mesh that sector with a row of numbered brass counting wheels. "
+    "Every single sale clicks the wheels forward, silently tallying every dollar while you actually run your store. "
     # Beat 7 (0.50 - 0.58): Carry Tooth & Pawl
-    "When the ones wheel rolls past nine, a tiny spring-loaded carry pawl catches the neighboring wheel and clicks it forward by one. "
-    "Congratulations, you have just built mechanical addition. "
+    "When the ones wheel rolls past nine, a tiny spring-loaded carry pawl hooks the next wheel and nudges it forward by one. "
+    "Boom — you just built a brass calculator without a drop of electricity. "
     # Beat 8 (0.58 - 0.67): Spring-Loaded Cash Drawer & Steel Latch
-    "Now lock the wooden cash drawer behind a steel latch and a heavy coiled rear spring. "
-    "The drawer stays sealed until a key lifts the universal release bar and rockets the tray open. "
+    "Next, lock the oak cash drawer behind a steel latch and a beefy coiled spring. "
+    "No keypress, no cash — until a button trips the release bar and launches the drawer straight open. "
     # Beat 9 (0.67 - 0.75): Brass Dome Bell & Clapper Hammer
-    "Link a polished brass dome bell and a spring clapper hammer to that same latch. "
-    "Now every sale rings loud across the shop, making silent theft impossible. "
-    # Beat 10 (0.75 - 0.84): Paper Receipt Roll & Woven Ink Ribbon
-    "Finally, feed a paper roll past a woven ink ribbon and a stamping hammer. "
-    "Every keypress prints a permanent receipt sealed inside the machine. "
+    "Now for the ultimate anti-theft alarm: wire a polished brass dome bell and striker hammer to that latch. "
+    "Every sale blasts a loud cha-ching across the room — good luck sneaking money out quietly now. "
+    # Beat 10 (0.75 - 0.84): Tabletop Receipt Bill & Heavy Mechanical Stamp
+    "Want ironclad proof? Slide the paper receipt flat onto the counter and slam a heavy brass stamp straight down — "
+    "shaking the whole desk and locking a crisp red paid seal onto the bill. "
     # Beat 11 (0.84 - 0.93): Full Chain-Reaction Recap
-    "Press five dollars now: key, lever, price flag, sector gear, adding wheels, latch, brass bell, drawer, and receipt all fire in one crisp chain reaction. "
+    "Hit five dollars now: key, lever, flag, sector gear, counting wheels, bell, drawer, and desk stamp all fire in one wildly satisfying chain reaction. "
     # Beat 12 (0.93 - 1.00): Ornate Cast-Brass Housing Drop
-    "Drop an ornate cast-brass housing over the gears, and congratulations — you have just accidentally invented the mechanical cash register."
-)
+    "Drop an ornate Victorian brass shell over the gears, and congratulations — you just accidentally invented the mechanical cash register."
+))
 
 
 def probe_duration(path):
@@ -223,6 +225,23 @@ def _synth_heavy_drop(sr, dur=0.55):
     return (thud * 0.85 + clank)
 
 
+def _synth_table_stamp(sr, dur=0.45):
+    """Heavy mechanical brass stamp slamming onto a solid walnut counter + subtle coin rattle."""
+    n = int(sr * dur)
+    t = np.arange(n, dtype=np.float32) / sr
+    wood_thud = np.sin(2.0 * math.pi * (92.0 * np.exp(-t * 6.0) + 48.0) * t) * np.exp(-t * 14.0) * 0.95
+    slap = _synth_click(sr, freq=1450.0, dur=0.038, metallic=True)
+    sig = wood_thud.copy()
+    sig[:len(slap)] += slap * 0.75
+    for dt_c, cf in ((0.035, 3900.0), (0.068, 4450.0), (0.105, 3650.0)):
+        c_sig = _synth_click(sr, freq=cf, dur=0.030, metallic=True) * 0.28
+        idx = int(dt_c * sr)
+        m = min(len(c_sig), n - idx)
+        if m > 0:
+            sig[idx:idx + m] += c_sig[:m]
+    return sig
+
+
 def synthesize_foley_track(duration, wav_path, sr=44100):
     total_samples = int(math.ceil((duration + 0.6) * sr))
     buf = np.zeros(total_samples, dtype=np.float32)
@@ -345,7 +364,12 @@ def main():
     )
     synthesize_foley_track(duration, foley_wav)
     mix_voice_and_foley(voice_mp3, foley_wav, final_mp3)
-    write_ass_captions(word_timings, duration, ass_path, watermark="@always_animate")
+    write_ass_captions(word_timings, duration, ass_path, watermark="")
+    with open(ass_path, "r", encoding="utf-8") as _af:
+        _ass_txt = _af.read()
+    _ass_txt = re.sub(r"(Style:\s*Default,[^\n]*,)\d+(,\d+\s*$)", r"\g<1>155\g<2>", _ass_txt, flags=re.MULTILINE)
+    with open(ass_path, "w", encoding="utf-8") as _af:
+        _af.write(_ass_txt)
 
     fps = int(os.environ.get("VIDEO_FPS", "30"))
     total_frames = int(round((duration + 0.5) * fps))

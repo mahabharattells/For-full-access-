@@ -101,7 +101,7 @@ const camera = new THREE.PerspectiveCamera(40, WIDTH / HEIGHT, 0.03, 60);
 const keySoftbox = new THREE.SpotLight(0xfff5e4, 68, 16, Math.PI / 2.6, 0.55, 1.25);
 keySoftbox.position.set(1.65, 2.85, 2.25);
 keySoftbox.castShadow = true;
-keySoftbox.shadow.mapSize.set(2048, 2048);
+keySoftbox.shadow.mapSize.set(1024, 1024);
 keySoftbox.shadow.bias = -0.00025;
 keySoftbox.shadow.normalBias = 0.010;
 scene.add(keySoftbox);
@@ -110,7 +110,7 @@ keySoftbox.target.position.set(0.0, 0.30, 0.0);
 
 const rimLight = new THREE.DirectionalLight(0xb2ebff, 3.1);
 rimLight.position.set(-2.1, 2.5, -2.0);
-rimLight.castShadow = true;
+rimLight.castShadow = false;
 rimLight.shadow.mapSize.set(2048, 2048);
 rimLight.shadow.camera.near = 0.2;
 rimLight.shadow.camera.far = 10;
@@ -137,6 +137,7 @@ highlightLight.position.set(0.0, 0.42, 0.25);
 scene.add(highlightLight);
 
 let mixer = null;
+let maxClipDur = 9999.0;
 let trackData = null;
 const meshRecords = [];
 
@@ -161,6 +162,7 @@ function upgradeToPhysical(stdMat, overrides) {
 function upgradeMaterials(root) {
   root.traverse((obj) => {
     if (!obj.isMesh) return;
+    obj.frustumCulled = false;
     obj.castShadow = true;
     obj.receiveShadow = true;
 
@@ -337,10 +339,15 @@ async function init() {
 
   if (gltf.animations && gltf.animations.length > 0) {
     mixer = new THREE.AnimationMixer(gltf.scene);
+    maxClipDur = 0;
     for (const clip of gltf.animations) {
+      if (clip.duration > maxClipDur) maxClipDur = clip.duration;
       const action = mixer.clipAction(clip);
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = true;
       action.play();
     }
+    if (maxClipDur <= 0) maxClipDur = 9999.0;
   }
 
   window.__TURBO_META__ = {
@@ -358,7 +365,7 @@ window.renderFrame = function(frameNum) {
   const t = (frameNum - trackData.frame_start) / trackData.fps;
 
   if (mixer) {
-    mixer.setTime(t);
+    mixer.setTime(Math.max(0, Math.min(t, maxClipDur - 0.002)));
   }
 
   camera.fov = fd.vfov;
@@ -376,7 +383,7 @@ window.renderFrame = function(frameNum) {
 
 window.renderFrameToDataURL = function(frameNum, checkLuma = false) {
   window.renderFrame(frameNum);
-  const dataUrl = renderer.domElement.toDataURL('image/png');
+  const dataUrl = renderer.domElement.toDataURL('image/jpeg', 0.94);
   if (!checkLuma) return { dataUrl };
 
   const gl = renderer.getContext();

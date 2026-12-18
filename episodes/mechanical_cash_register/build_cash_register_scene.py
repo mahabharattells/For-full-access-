@@ -393,6 +393,7 @@ def build_scene(out_blend):
     # v3 Craftsmanship & Background Environment Materials
     m_national = get_mat("Mat_NationalPlaque", (0.82, 0.64, 0.22, 1.0), metallic=0.88, roughness=0.22)
     m_drawer_plaque = get_mat("Mat_DrawerPlaque", (0.84, 0.66, 0.24, 1.0), metallic=0.92, roughness=0.22)
+    m_stamp_paid = get_mat("Mat_StampPaid", (0.94, 0.91, 0.85, 1.0), metallic=0.0, roughness=0.78)
     m_bill = get_mat("Mat_DollarBill", (0.76, 0.82, 0.70, 1.0), metallic=0.0, roughness=0.78)
     m_copper = get_mat("Mat_CopperCoin", (0.76, 0.38, 0.20, 1.0), metallic=0.94, roughness=0.22)
     m_leather_red = get_mat("Mat_LeatherRed", (0.36, 0.08, 0.07, 1.0), metallic=0.0, roughness=0.52)
@@ -496,7 +497,7 @@ def build_scene(out_blend):
 
     d_parts = [
         make_box("Drawer_Bottom", (0.50, 0.38, 0.014), loc=(0.0, 0.0, 0.012), mat=m_oak, bevel=0.002),
-        make_box("Drawer_FrontWall", (0.52, 0.022, 0.105), loc=(0.0, -0.195, 0.060), mat=m_walnut, bevel=0.0035),
+        make_box("Drawer_FrontWall", (0.52, 0.022, 0.105), loc=(0.0, -0.195, 0.060), mat=m_oak, bevel=0.0035),
         make_box("Drawer_FrontTrimTop", (0.526, 0.026, 0.010), loc=(0.0, -0.196, 0.110), mat=m_brass_bright, bevel=0.002),
         make_box("Drawer_FrontTrimBot", (0.526, 0.026, 0.010), loc=(0.0, -0.196, 0.012), mat=m_brass, bevel=0.002),
         make_box("Drawer_BackWall", (0.50, 0.016, 0.095), loc=(0.0, 0.188, 0.056), mat=m_oak, bevel=0.002),
@@ -510,10 +511,10 @@ def build_scene(out_blend):
         make_box("Drawer_DivCap2", (0.012, 0.352, 0.005), loc=(0.0, 0.0, 0.081), mat=m_brass, bevel=0.001),
         make_box("Drawer_DivCap3", (0.012, 0.352, 0.005), loc=(0.12, 0.0, 0.081), mat=m_brass, bevel=0.001),
         # Ornate sculpted brass pull handle & escutcheon plate
-        make_box("Drawer_BrassPlate", (0.215, 0.008, 0.056), loc=(0.0, -0.209, 0.060), mat=m_drawer_plaque, bevel=0.0025),
-        make_cyl("Drawer_BrassKnob", 0.012, 0.022, loc=(0.0, -0.222, 0.032), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright, bevel=0.0025),
-        make_hex_bolt("Drawer_PlateBoltL", radius=0.004, height=0.004, loc=(-0.062, -0.214, 0.060), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright),
-        make_hex_bolt("Drawer_PlateBoltR", radius=0.004, height=0.004, loc=(0.062, -0.214, 0.060), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright),
+        make_box("Drawer_BrassPlate", (0.225, 0.008, 0.044), loc=(0.0, -0.209, 0.076), mat=m_drawer_plaque, bevel=0.0025),
+        make_cyl("Drawer_BrassKnob", 0.011, 0.022, loc=(0.0, -0.222, 0.030), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright, bevel=0.0025),
+        make_hex_bolt("Drawer_PlateBoltL", radius=0.0035, height=0.004, loc=(-0.102, -0.214, 0.076), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright),
+        make_hex_bolt("Drawer_PlateBoltR", radius=0.0035, height=0.004, loc=(0.102, -0.214, 0.076), rot=(math.pi * 0.5, 0, 0), mat=m_brass_bright),
     ]
     for p in d_parts:
         p.parent = drawer_root
@@ -547,14 +548,16 @@ def build_scene(out_blend):
 
     # Stacked vintage $5 greenback banknotes + pivoting brass bill-weight clips in rear compartments!
     for b_idx, bx in enumerate((-0.18, -0.06, 0.06, 0.18)):
-        bill_stack = make_box(
-            f"Drawer_BillStack_{b_idx}",
-            (0.095, 0.135, 0.014),
-            loc=(bx, 0.095, 0.026),
-            mat=m_bill,
-            bevel=0.001,
-        )
-        bill_stack.parent = drawer_root
+        for lyr in range(3):
+            bill_sheet = make_box(
+                f"Drawer_BillStack_{b_idx}_{lyr}",
+                (0.092, 0.134, 0.0035),
+                loc=(bx + (lyr - 1) * 0.0028, 0.095 + (lyr - 1) * 0.0022, 0.021 + lyr * 0.0042),
+                rot=(0, 0, math.radians((lyr - 1) * 3.2)),
+                mat=m_bill,
+                bevel=0.0005,
+            )
+            bill_sheet.parent = drawer_root
         # Pivoting brass bill-weight clip that bounces when the drawer rockets open!
         bw_piv = bpy.data.objects.new(f"Drawer_BillWeightPiv_{b_idx}", None)
         bpy.context.collection.objects.link(bw_piv)
@@ -577,18 +580,41 @@ def build_scene(out_blend):
             bw_piv.keyframe_insert("rotation_euler", frame=F(open_t + 0.021))
         set_bezier(bw_piv)
 
-    # Beat 1: Coins dropping into the open wooden cash box!
+    # Beat 1: Coins tossed smoothly forward from the customer side into the open oak cash box!
     for idx, (coin, rest_z) in enumerate(hero_drop_coins):
-        f_drop = F(0.018 + idx * 0.009)
-        coin.location.z = rest_z + 0.22
+        rest_x, rest_y = coin.location.x, coin.location.y
+        f_start = F(0.010 + idx * 0.010)
+        # Hidden off-front on customer side until tossed
+        coin.scale = (0.0001, 0.0001, 0.0001)
+        coin.keyframe_insert("scale", frame=1)
+        coin.keyframe_insert("scale", frame=max(1, f_start - 1))
+        coin.scale = (1.0, 1.0, 1.0)
+        coin.keyframe_insert("scale", frame=f_start + 1)
+
+        # Parabolic arc from front customer counter edge (y = -0.68) into the drawer tray
+        coin.location = (rest_x * 0.7, -0.68, 0.09)
+        coin.rotation_euler = (math.radians(-65), math.radians(15 * (idx - 2)), 0)
         coin.keyframe_insert("location", frame=1)
-        coin.keyframe_insert("location", frame=f_drop)
-        coin.location.z = rest_z
-        coin.keyframe_insert("location", frame=f_drop + 10)
-        coin.location.z = rest_z + 0.014
-        coin.keyframe_insert("location", frame=f_drop + 14)
-        coin.location.z = rest_z
-        coin.keyframe_insert("location", frame=f_drop + 18)
+        coin.keyframe_insert("location", frame=f_start)
+        coin.keyframe_insert("rotation_euler", frame=f_start)
+
+        # Mid-arc peak gliding over drawer front wall
+        coin.location = (rest_x * 0.9, -0.34, 0.21)
+        coin.rotation_euler = (math.radians(110), math.radians(-10 * (idx - 2)), 0)
+        coin.keyframe_insert("location", frame=f_start + 8)
+        coin.keyframe_insert("rotation_euler", frame=f_start + 8)
+
+        # Land cleanly inside coin tray
+        coin.location = (rest_x, rest_y, rest_z)
+        coin.rotation_euler = (0, 0, 0)
+        coin.keyframe_insert("location", frame=f_start + 16)
+        coin.keyframe_insert("rotation_euler", frame=f_start + 16)
+
+        # Subtle realistic metallic bounce then settled permanently
+        coin.location = (rest_x, rest_y, rest_z + 0.012)
+        coin.keyframe_insert("location", frame=f_start + 20)
+        coin.location = (rest_x, rest_y, rest_z)
+        coin.keyframe_insert("location", frame=f_start + 24)
         set_bezier(coin)
 
     # Drawer open/close animation: Beat 8 (0.615) and Beat 11 (0.892)
@@ -1008,35 +1034,111 @@ def build_scene(out_blend):
     set_bezier(bell_ring)
 
     # ==========================================================================
-    # BEAT 10: RECEIPT PAPER ROLL + WOVEN INK RIBBON + STAMPING PLATEN HAMMER
+    # BEAT 10: TABLETOP RECEIPT BILL + HEAVY BRASS/WALNUT STAMP + DESK VIBRATION
     # ==========================================================================
-    paper_spool = make_cyl("Receipt_PaperSpool", 0.035, 0.056, loc=(-0.190, 0.075, 0.215), rot=(0, math.pi * 0.5, 0), mat=m_receipt)
-    paper_core = make_cyl("Receipt_SpoolFlange", 0.015, 0.064, loc=(-0.190, 0.075, 0.215), rot=(0, math.pi * 0.5, 0), mat=m_brass_bright)
-    paper_strip = make_box("Receipt_Strip", (0.054, 0.003, 0.165), loc=(-0.190, 0.042, 0.305), rot=(math.radians(-10.0), 0, 0), mat=m_receipt, bevel=0.0)
-    ribbon_s1 = make_cyl("Receipt_RibbonSpool1", 0.021, 0.018, loc=(-0.190, -0.025, 0.265), rot=(0, math.pi * 0.5, 0), mat=m_brass_bright)
-    ribbon_s2 = make_cyl("Receipt_RibbonSpool2", 0.021, 0.018, loc=(-0.190, 0.095, 0.265), rot=(0, math.pi * 0.5, 0), mat=m_brass_bright)
-    ribbon_band = make_box("Receipt_InkRibbon", (0.058, 0.122, 0.015), loc=(-0.190, 0.035, 0.265), mat=m_ribbon, bevel=0.0005)
-    stamp_hammer = make_box("Receipt_StampHammer", (0.050, 0.020, 0.028), loc=(-0.190, 0.012, 0.268), mat=m_steel, bevel=0.0025)
+    # Flat cream ledger receipt resting cleanly face-up on the dark walnut counter beside the register!
+    bill_x, bill_y = 0.44, -0.18
+    table_bill = make_box(
+        "TableReceipt_Paper",
+        (0.145, 0.215, 0.003),
+        loc=(bill_x, bill_y, 0.0025),
+        rot=(0, 0, math.radians(-6.0)),
+        mat=m_receipt,
+        bevel=0.0004,
+    )
+    # Crisp crimson 'PAID $5.00 / @always_animate' ink impression that appears right on top when stamped!
+    paid_seal = make_box(
+        "TableReceipt_StampSeal",
+        (0.108, 0.056, 0.0015),
+        loc=(bill_x - 0.002, bill_y - 0.015, 0.0046),
+        rot=(0, 0, math.radians(-11.0)),
+        mat=m_stamp_paid,
+        bevel=0.0,
+    )
+    kf_pop_in(table_bill, F(0.752), pop_frames=8)
+    # Stamp seal snaps visible the exact frame the stamp impacts the bill (t=0.798)!
+    paid_seal.scale = (0.0001, 0.0001, 0.0001)
+    paid_seal.keyframe_insert("scale", frame=1)
+    paid_seal.keyframe_insert("scale", frame=F(0.797))
+    paid_seal.scale = (1.0, 1.0, 1.0)
+    paid_seal.keyframe_insert("scale", frame=F(0.799))
 
-    for rp_idx, rp in enumerate((paper_spool, paper_core, paper_strip, ribbon_s1, ribbon_s2, ribbon_band, stamp_hammer)):
-        kf_pop_in(rp, F(0.755 + rp_idx * 0.004), pop_frames=8)
+    # High-Detail Antique Brass & Turned-Walnut Mechanical Stamp
+    stamp_root = bpy.data.objects.new("TableStamp_Root", None)
+    bpy.context.collection.objects.link(stamp_root)
+    stamp_root.location = (bill_x - 0.002, bill_y - 0.015, 0.16)
+    stamp_root.rotation_euler = (0, 0, math.radians(-11.0))
 
-    stamp_hammer.location.y = 0.005
-    stamp_hammer.keyframe_insert("location", frame=1)
-    paper_strip.location.z = 0.275
-    paper_strip.keyframe_insert("location", frame=1)
-    for st, z_target in [(0.785, 0.315), (0.810, 0.345), (0.896, 0.382)]:
-        stamp_hammer.location.y = 0.005
-        stamp_hammer.keyframe_insert("location", frame=F(st))
-        stamp_hammer.location.y = 0.034
-        stamp_hammer.keyframe_insert("location", frame=F(st + 0.005))
-        stamp_hammer.location.y = 0.005
-        stamp_hammer.keyframe_insert("location", frame=F(st + 0.012))
-        paper_strip.keyframe_insert("location", frame=F(st + 0.005))
-        paper_strip.location.z = z_target
-        paper_strip.keyframe_insert("location", frame=F(st + 0.016))
-    set_bezier(stamp_hammer)
-    set_bezier(paper_strip)
+    st_parts = [
+        # Crimson rubber die pad + stepped sculpted brass rectangular stamp head
+        make_box("TableStamp_RubberDie", (0.106, 0.054, 0.008), loc=(0, 0, 0.004), mat=m_leather_red, bevel=0.001),
+        make_box("TableStamp_BrassPlate", (0.114, 0.062, 0.014), loc=(0, 0, 0.014), mat=m_brass_bright, bevel=0.0025),
+        make_box("TableStamp_BrassCrown", (0.088, 0.044, 0.012), loc=(0, 0, 0.026), mat=m_brass_relief, bevel=0.0025),
+        # Fluted brass ferrule collar + turned hourglass walnut handle + brass top finial
+        make_cyl("TableStamp_Ferrule", 0.019, 0.022, loc=(0, 0, 0.042), segs=28, mat=m_brass_bright, bevel=0.003),
+        make_cyl("TableStamp_Neck", 0.013, 0.036, loc=(0, 0, 0.068), segs=24, mat=m_walnut, bevel=0.003),
+        make_cyl("TableStamp_BulbGrip", 0.026, 0.052, loc=(0, 0, 0.108), segs=28, mat=m_walnut, bevel=0.009),
+        make_cyl("TableStamp_TopCap", 0.014, 0.010, loc=(0, 0, 0.138), segs=24, mat=m_brass_bright, bevel=0.003),
+    ]
+    for sp in st_parts:
+        sp.parent = stamp_root
+        kf_pop_in(sp, F(0.760), pop_frames=8)
+
+    # Heavy weighted mechanical stamp animation (hover -> wind-up -> slam onto bill -> hold -> lift!)
+    stamp_root.location.z = 0.145
+    stamp_root.keyframe_insert("location", frame=1)
+    for st_hit in (0.798, 0.902):
+        fh = F(st_hit)
+        stamp_root.location.z = 0.145
+        stamp_root.keyframe_insert("location", frame=fh - 14)
+        # Brief wind-up lift
+        stamp_root.location.z = 0.178
+        stamp_root.keyframe_insert("location", frame=fh - 6)
+        # Fast heavy slam straight down onto the front face of the receipt!
+        stamp_root.location.z = 0.004
+        stamp_root.keyframe_insert("location", frame=fh)
+        # Firm inked press hold
+        stamp_root.location.z = 0.004
+        stamp_root.keyframe_insert("location", frame=fh + 10)
+        # Lift back cleanly to reveal the crisp red PAID seal!
+        stamp_root.location.z = 0.165
+        stamp_root.keyframe_insert("location", frame=fh + 22)
+    set_bezier(stamp_root)
+
+    # Nearby loose coins right beside the bill that visibly hop & vibrate on the desk when stamped!
+    vib_coins = [
+        (bill_x + 0.105, bill_y - 0.045, m_gold, 0.019),
+        (bill_x + 0.128, bill_y + 0.018, m_silver, 0.020),
+        (bill_x + 0.095, bill_y + 0.068, m_copper, 0.017),
+    ]
+    for vi, (vx, vy, vmat, vr) in enumerate(vib_coins):
+        vc = make_cyl(f"StampVib_Coin_{vi}", radius=vr, depth=0.0045, loc=(vx, vy, 0.0025), segs=32, mat=vmat, bevel=0.0008)
+        vc.keyframe_insert("location", frame=1)
+        vc.keyframe_insert("rotation_euler", frame=1)
+        for st_hit in (0.798, 0.902):
+            fh = F(st_hit)
+            vc.location.z = 0.0025
+            vc.rotation_euler = (0, 0, 0)
+            vc.keyframe_insert("location", frame=fh)
+            vc.keyframe_insert("rotation_euler", frame=fh)
+            # Damped desk-vibration hop & tilt!
+            vc.location.z = 0.011 - vi * 0.0015
+            vc.rotation_euler = (math.radians(14 - vi * 3), math.radians(-10 + vi * 4), 0)
+            vc.keyframe_insert("location", frame=fh + 3)
+            vc.keyframe_insert("rotation_euler", frame=fh + 3)
+            vc.location.z = 0.0025
+            vc.rotation_euler = (0, 0, 0)
+            vc.keyframe_insert("location", frame=fh + 6)
+            vc.keyframe_insert("rotation_euler", frame=fh + 6)
+            vc.location.z = 0.0055
+            vc.rotation_euler = (math.radians(-6), math.radians(5), 0)
+            vc.keyframe_insert("location", frame=fh + 9)
+            vc.keyframe_insert("rotation_euler", frame=fh + 9)
+            vc.location.z = 0.0025
+            vc.rotation_euler = (0, 0, 0)
+            vc.keyframe_insert("location", frame=fh + 12)
+            vc.keyframe_insert("rotation_euler", frame=fh + 12)
+        set_bezier(vc)
 
     # ==========================================================================
     # BEAT 12: SCULPTED ANTIQUE NATIONAL CASH REGISTER HOUSING (VICTORIAN BRASS & TEAL)
@@ -1150,9 +1252,9 @@ def build_scene(out_blend):
         # Beat 9: UNOBSTRUCTED Hero macro on Polished Brass Dome Bell & Clapper Hammer ("CHA-CHING!")
         (0.685, (0.06, 0.42, 0.44), (0.185, 0.095, 0.228), 54.0),
         (0.745, (0.22, 0.41, 0.43), (0.185, 0.095, 0.228), 52.0),
-        # Beat 10: Left-side macro on Receipt Paper Roll, Woven Ink Ribbon & Stamp Hammer
-        (0.765, (-0.46, -0.30, 0.42), (-0.19, 0.05, 0.28), 52.0),
-        (0.835, (-0.44, 0.26, 0.43), (-0.19, 0.05, 0.30), 50.0),
+        # Beat 10: Right-counter macro on flat Tabletop Receipt Bill, Heavy Brass Stamp & Vibrating Coins!
+        (0.765, (0.62, -0.58, 0.32), (0.44, -0.18, 0.045), 50.0),
+        (0.835, (0.34, -0.56, 0.34), (0.44, -0.18, 0.040), 52.0),
         # Beat 11: Full heroic 3/4 orbital chain-reaction recap
         (0.855, (-0.64, -0.92, 0.52), (0.00, 0.00, 0.26), 36.0),
         (0.925, (0.64, -0.92, 0.52), (0.00, 0.00, 0.26), 36.0),
@@ -1174,7 +1276,7 @@ def build_scene(out_blend):
     set_bezier(cam_target)
 
     # Kinetic micro-impact camera shakes synced to mechanical peak moments!
-    for impact_t, amp in ((0.118, 0.0045), (0.624, 0.0085), (0.704, 0.0065), (0.955, 0.011)):
+    for impact_t, amp in ((0.118, 0.0045), (0.624, 0.0085), (0.704, 0.0065), (0.798, 0.0095), (0.902, 0.0080), (0.955, 0.011)):
         f0 = F(impact_t)
         scene.frame_set(f0)
         base_loc = cam_obj.location.copy()

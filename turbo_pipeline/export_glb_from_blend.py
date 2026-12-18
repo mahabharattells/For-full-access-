@@ -131,24 +131,98 @@ def _pil_to_blender_image(name, pil_img, colorspace="sRGB"):
     return _make_blender_image(name, arr, colorspace=colorspace)
 
 
-def _make_wood_pbr(name, c_dark, c_light, base_rough=0.34, size=512, seed=11, ring_scale=22.0):
+def _make_wood_pbr(name, c_dark, c_light, base_rough=0.36, size=512, seed=11, ring_scale=18.0, plank_seams=False, painted_bead=False):
     y, x = np.mgrid[0:size, 0:size].astype(np.float32) / size
-    warp = _fbm(size, size, base_freq=6, octaves=4, seed=seed) * 0.14
-    fine = _fbm(size, size, base_freq=32, octaves=3, seed=seed + 99)
-    grain = 0.5 + 0.5 * np.sin((y * ring_scale + warp * 14.0) * math.pi * 2.0)
-    grain = np.power(grain, 0.65) * 0.72 + fine * 0.28
-    pores = _hash_noise(size, size, 12, 128, seed=seed + 33)
-    pore_mask = (pores > 0.78).astype(np.float32)
-    h_field = np.clip(grain - 0.22 * pore_mask, 0.0, 1.0)
+    if painted_bead:
+        # Matte heritage-teal painted vertical beadboard wainscoting (contrasts cleanly with brass & oak!)
+        fine = _fbm(size, size, base_freq=18, octaves=4, seed=seed) * 0.18
+        grooves = np.power(0.5 + 0.5 * np.cos(x * 12.0 * math.pi * 2.0), 16.0)
+        h_field = np.clip(0.65 + fine - 0.55 * grooves, 0.0, 1.0)
+        c0 = np.array(c_dark, dtype=np.float32)
+        c1 = np.array(c_light, dtype=np.float32)
+        rgb = c0[None, None, :] * (1.0 - h_field[:, :, None]) + c1[None, None, :] * h_field[:, :, None]
+        albedo = _make_blender_image(name, rgb)
+        normal = _height_to_normal_image(name + "_NRM", h_field, strength=0.55)
+        rough = _rough_to_image(name + "_RGH", base_rough + 0.12 * grooves + fine * 0.08)
+        return {"albedo": albedo, "normal": normal, "rough": rough}
+
+    # Natural straight-grain hardwood (subtle organic cathedral variation, zero fake zebra waves!)
+    warp = _fbm(size, size, base_freq=3, octaves=3, seed=seed) * 0.032
+    fine_fibers = _hash_noise(size, size, 12, 220, seed=seed + 33)
+    macro_tone = _fbm(size, size, base_freq=4, octaves=3, seed=seed + 71)
+    grain = 0.5 + 0.5 * np.sin((y * ring_scale + warp * 6.0) * math.pi * 2.0)
+    h_field = np.clip(0.45 * grain + 0.35 * fine_fibers + 0.20 * macro_tone, 0.0, 1.0)
+    if plank_seams:
+        seam = (np.abs((y * 4.0) % 1.0 - 0.5) > 0.485).astype(np.float32)
+        h_field = np.clip(h_field - 0.42 * seam, 0.0, 1.0)
 
     c0 = np.array(c_dark, dtype=np.float32)
     c1 = np.array(c_light, dtype=np.float32)
     rgb = c0[None, None, :] * (1.0 - h_field[:, :, None]) + c1[None, None, :] * h_field[:, :, None]
 
     albedo = _make_blender_image(name, rgb)
-    normal = _height_to_normal_image(name + "_NRM", h_field, strength=0.70)
-    rough = _rough_to_image(name + "_RGH", base_rough + 0.14 * pore_mask + (0.5 - grain) * 0.10)
+    normal = _height_to_normal_image(name + "_NRM", h_field, strength=0.38)
+    rough = _rough_to_image(name + "_RGH", base_rough + (0.5 - fine_fibers) * 0.10)
     return {"albedo": albedo, "normal": normal, "rough": rough}
+
+
+def _make_stamped_coin_pbr(name, base_rgb, hi_rgb, denom="$1", base_rough=0.16, size=256):
+    """High-detail stamped antique 1884 coin face with reeded rim, star ring & raised relief normal map."""
+    if HAS_PIL:
+        im = Image.new("RGB", (size, size), base_rgb)
+        dr = ImageDraw.Draw(im)
+        cx, cy = size // 2, size // 2
+        # Outer milled/reeded rim
+        for a in range(0, 360, 6):
+            rad = math.radians(a)
+            x0, y0 = cx + int(size * 0.44 * math.cos(rad)), cy + int(size * 0.44 * math.sin(rad))
+            x1, y1 = cx + int(size * 0.49 * math.cos(rad)), cy + int(size * 0.49 * math.sin(rad))
+            dr.line([(x0, y0), (x1, y1)], fill=hi_rgb, width=2)
+        dr.ellipse([size * 0.07, size * 0.07, size * 0.93, size * 0.93], outline=hi_rgb, width=4)
+        dr.ellipse([size * 0.14, size * 0.14, size * 0.86, size * 0.86], outline=hi_rgb, width=2)
+        # 12 tiny heritage stars around the ring
+        for a in range(0, 360, 30):
+            rad = math.radians(a)
+            sx, sy = cx + int(size * 0.38 * math.cos(rad)), cy + int(size * 0.38 * math.sin(rad))
+            dr.ellipse([sx - 3, sy - 3, sx + 3, sy + 3], fill=hi_rgb)
+        f_big = _load_serif_font(int(size * 0.28))
+        f_yr = _load_serif_font(int(size * 0.11))
+        bb = dr.textbbox((0, 0), denom, font=f_big)
+        dr.text((cx - (bb[2] - bb[0]) // 2 - bb[0], cy - (bb[3] - bb[1]) // 2 - bb[1] - 10), denom, fill=hi_rgb, font=f_big)
+        bb2 = dr.textbbox((0, 0), "1884", font=f_yr)
+        dr.text((cx - (bb2[2] - bb2[0]) // 2 - bb2[0], int(size * 0.68)), "1884", fill=hi_rgb, font=f_yr)
+        arr = np.asarray(im, dtype=np.float32) / 255.0
+        rgb = np.flipud(arr)
+        gray = rgb.mean(axis=2)
+        return {
+            "albedo": _make_blender_image(name, rgb),
+            "normal": _height_to_normal_image(name + "_NRM", gray, strength=1.5),
+            "rough": _rough_to_image(name + "_RGH", base_rough + (1.0 - gray) * 0.12),
+        }
+    return _make_metal_pbr(name, tuple(c / 255.0 for c in base_rgb), tuple(c / 255.0 for c in hi_rgb), base_rough=base_rough, size=size, brushed=False)
+
+
+def _make_stamp_paid_pbr(name, size=512):
+    """Crisp crimson-red vintage 'PAID $5.00 / @always_animate' ink seal stamped onto the tabletop receipt."""
+    if HAS_PIL:
+        w, h = size, size // 2
+        im = Image.new("RGB", (w, h), (242, 236, 222))
+        dr = ImageDraw.Draw(im)
+        red = (178, 28, 28)
+        dr.rectangle([14, 14, w - 14, h - 14], outline=red, width=9)
+        dr.rectangle([28, 28, w - 28, h - 28], outline=red, width=3)
+        f_big = _load_serif_font(78)
+        f_sub = _load_serif_font(30)
+        t1 = "PAID  $5.00"
+        bb1 = dr.textbbox((0, 0), t1, font=f_big)
+        dr.text(((w - (bb1[2] - bb1[0])) // 2 - bb1[0], 42), t1, fill=red, font=f_big)
+        t2 = "@always_animate • 1884"
+        bb2 = dr.textbbox((0, 0), t2, font=f_sub)
+        dr.text(((w - (bb2[2] - bb2[0])) // 2 - bb2[0], 154), t2, fill=red, font=f_sub)
+        arr = np.asarray(im, dtype=np.float32) / 255.0
+        rgb = np.flipud(arr)
+        return {"albedo": _make_blender_image(name, rgb), "normal": None, "rough": None}
+    return _make_plaster_pbr(name, (0.72, 0.18, 0.16), (0.88, 0.28, 0.24), size=size)
 
 
 def _make_metal_pbr(name, c_dark, c_light, base_rough=0.22, size=512, seed=21, brushed=True, strength=0.45):
@@ -655,18 +729,18 @@ def _make_dial_face_tex(name, size=512):
 
 def build_pbr_texture_bank():
     return {
-        "walnut": _make_wood_pbr("Tex_Walnut", (0.14, 0.07, 0.032), (0.32, 0.17, 0.082), base_rough=0.30, seed=11, ring_scale=20.0),
+        "walnut": _make_wood_pbr("Tex_Walnut", (0.075, 0.042, 0.022), (0.165, 0.095, 0.052), base_rough=0.38, seed=11, ring_scale=14.0, plank_seams=True),
         "mahogany": _make_wood_pbr("Tex_Mahogany", (0.16, 0.04, 0.025), (0.36, 0.11, 0.065), base_rough=0.24, seed=12, ring_scale=26.0),
-        "oak": _make_wood_pbr("Tex_Oak", (0.21, 0.12, 0.06), (0.42, 0.26, 0.13), base_rough=0.36, seed=13, ring_scale=18.0),
-        "wainscot": _make_wood_pbr("Tex_Wainscot", (0.12, 0.06, 0.03), (0.26, 0.14, 0.07), base_rough=0.40, seed=14, ring_scale=16.0),
+        "oak": _make_wood_pbr("Tex_Oak", (0.25, 0.15, 0.068), (0.44, 0.29, 0.145), base_rough=0.34, seed=13, ring_scale=22.0, plank_seams=False),
+        "wainscot": _make_wood_pbr("Tex_Wainscot", (0.032, 0.125, 0.155), (0.068, 0.195, 0.228), base_rough=0.66, seed=14, painted_bead=True),
         "brass": _make_metal_pbr("Tex_Brass", (0.64, 0.47, 0.16), (0.94, 0.78, 0.34), base_rough=0.22, seed=21, brushed=True, strength=1.6),
         "brass_bright": _make_metal_pbr("Tex_BrassBright", (0.80, 0.64, 0.22), (0.99, 0.87, 0.44), base_rough=0.14, seed=28, brushed=True, strength=1.1),
         "brass_relief": _make_brass_relief_pbr("Tex_BrassRelief", size=512, seed=29),
-        "copper": _make_metal_pbr("Tex_Copper", (0.62, 0.26, 0.14), (0.92, 0.48, 0.28), base_rough=0.24, seed=22, brushed=True),
+        "copper": _make_stamped_coin_pbr("Tex_Copper", (148, 66, 34), (236, 134, 78), denom="5¢", base_rough=0.22, size=256),
         "steel": _make_metal_pbr("Tex_Steel", (0.52, 0.56, 0.62), (0.88, 0.91, 0.95), base_rough=0.22, seed=23, brushed=True, strength=2.2),
         "cast_iron": _make_metal_pbr("Tex_CastIron", (0.08, 0.09, 0.11), (0.22, 0.23, 0.26), base_rough=0.44, seed=24, brushed=False, strength=2.8),
-        "gold_coin": _make_metal_pbr("Tex_GoldCoin", (0.80, 0.60, 0.14), (1.00, 0.86, 0.34), base_rough=0.15, seed=25, brushed=False, strength=1.4),
-        "silver_coin": _make_metal_pbr("Tex_SilverCoin", (0.68, 0.72, 0.78), (0.95, 0.97, 1.00), base_rough=0.16, seed=26, brushed=False, strength=1.4),
+        "gold_coin": _make_stamped_coin_pbr("Tex_GoldCoin", (184, 134, 30), (255, 224, 108), denom="$5", base_rough=0.15, size=256),
+        "silver_coin": _make_stamped_coin_pbr("Tex_SilverCoin", (156, 166, 178), (242, 248, 255), denom="25¢", base_rough=0.16, size=256),
         "ebonite": _make_metal_pbr("Tex_Ebonite", (0.03, 0.03, 0.035), (0.10, 0.10, 0.11), base_rough=0.20, seed=27, brushed=False),
         "teal_enamel": _make_metal_pbr("Tex_TealEnamel", (0.04, 0.28, 0.34), (0.12, 0.49, 0.55), base_rough=0.15, seed=44, brushed=False, strength=0.6),
         "ivory_keycap": _make_metal_pbr("Tex_IvoryKeycap", (0.86, 0.81, 0.69), (0.96, 0.93, 0.84), base_rough=0.18, seed=45, brushed=False, strength=0.4),
@@ -700,6 +774,7 @@ def build_pbr_texture_bank():
         "drawer_plaque": _make_drawer_plaque_pbr("Tex_DrawerPlaque", size=512),
         "dollar_bill": _make_dollar_bill_pbr("Tex_DollarBill", size=512),
         "patent_frame": _make_patent_frame_pbr("Tex_PatentFrame", size=512),
+        "stamp_paid": _make_stamp_paid_pbr("Tex_StampPaid", size=512),
     }
 
 
@@ -746,6 +821,8 @@ def _rewrite_material_for_gltf(mat, tex_bank):
         spec = ("national_plaque", 0.88, 0.22)
     elif "dollarbill" in mname:
         spec = ("dollar_bill", 0.0, 0.78)
+    elif "stamppaid" in mname:
+        spec = ("stamp_paid", 0.0, 0.78)
     elif "patentframe" in mname:
         spec = ("patent_frame", 0.0, 0.65)
     elif "__never_match__" in mname:
@@ -853,7 +930,7 @@ def apply_box_uvs_to_mesh(obj):
         return
 
     oname = obj.name.lower()
-    is_planar_fit = any(k in oname for k in ("blueprint", "wallchart", "dialface", "priceflag", "flag_", "receipt_strip", "keycap", "nameplate", "billstack", "patentframe", "drawer_brassplate"))
+    is_planar_fit = any(k in oname for k in ("blueprint", "wallchart", "dialface", "priceflag", "flag_", "receipt_strip", "keycap", "nameplate", "billstack", "patentframe", "drawer_brassplate", "coin", "tablereceipt", "stampseal"))
 
     if not mesh.uv_layers:
         mesh.uv_layers.new(name="UVMap")
@@ -871,7 +948,7 @@ def apply_box_uvs_to_mesh(obj):
         for poly in mesh.polygons:
             for li in poly.loop_indices:
                 co = verts[mesh.loops[li].vertex_index].co
-                if "keycap" in oname or "billstack" in oname:
+                if "keycap" in oname or "billstack" in oname or "coin" in oname or "tablereceipt" in oname or "stampseal" in oname:
                     uv_layer[li].uv = ((co.x - min_x) / rx, (co.y - min_y) / ry)
                 elif ry <= rx and ry <= rz:
                     uv_layer[li].uv = ((co.x - min_x) / rx, (co.z - min_z) / rz)

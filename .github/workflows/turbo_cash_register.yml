@@ -139,15 +139,15 @@ jobs:
         env:
           WORKER_ID: ${{ matrix.worker }}
           TOTAL_WORKERS: "20"
-          LOCAL_TABS: ${{ inputs.local_tabs || '2' }}
+          LOCAL_TABS: ${{ inputs.local_tabs || '3' }}
           WORK_DIR: build
           OUT_DIR: chunk_frames
         run: |
           node turbo_pipeline/render_worker.mjs
           W=$(printf "%02d" ${{ matrix.worker }})
-          FIRST=$(ls chunk_frames/frame_*.png | sort | head -n 1 | grep -oE '[0-9]+' | sed 's/^0*//')
+          FIRST=$(ls chunk_frames/frame_*.jpg | sort | head -n 1 | grep -oE '[0-9]+' | sed 's/^0*//')
           ffmpeg -y -framerate "${{ env.VIDEO_FPS }}" -start_number "$FIRST" \
-            -i "chunk_frames/frame_%04d.png" \
+            -i "chunk_frames/frame_%04d.jpg" \
             -c:v libx264 -preset fast -crf 15 -pix_fmt yuv420p "chunk_${W}.mp4"
           ls -lh "chunk_${W}.mp4"
 
@@ -245,9 +245,9 @@ jobs:
           PYEOF
 
           ffmpeg -y -f concat -safe 0 -i concat.txt -i build/voiceover.mp3 \
-            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},eq=contrast=1.05:saturation=1.08,unsharp=3:3:0.35:3:3:0.0,ass='build/captions_fast.ass'" \
+            -vf "setpts=PTS/${PLAYBACK_SPEED},fps=${VIDEO_FPS},eq=contrast=1.04:saturation=1.07,ass='build/captions_fast.ass'" \
             -af "atempo=${PLAYBACK_SPEED}" \
-            -c:v libx264 -preset medium -crf 16 -pix_fmt yuv420p \
+            -c:v libx264 -preset medium -crf 20 -maxrate 6M -bufsize 12M -pix_fmt yuv420p \
             -c:a aac -b:a 192k -movflags +faststart -shortest \
             build/cash_register_turbo_1080p.mp4
           ls -lh build/cash_register_turbo_1080p.mp4
