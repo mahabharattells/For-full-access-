@@ -65,7 +65,7 @@ NARRATION = (
     "Hit five dollars now: key, lever, flag, sector gear, counting wheels, bell, drawer, and desk stamp all fire in one wildly satisfying chain reaction. "
     # Beat 12 (0.93 - 1.00): Ornate Cast-Brass Housing Drop
     "Drop an ornate Victorian brass shell over the gears, and congratulations — you just accidentally invented the mechanical cash register."
-))
+)
 
 
 def probe_duration(path):
