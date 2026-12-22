@@ -1,0 +1,92 @@
+name: Compress Domino Video (5x-10x Smaller, Crisp 1080p60)
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_name:
+        description: 'Name of the rendered artifact to download & compress'
+        required: false
+        default: 'domino-9000-modi-dhruv-sarthak-1080p60'
+      target_mb:
+        description: 'Target compressed size in MB (e.g. 28 for ~8x compression, 40 for ~6x)'
+        required: false
+        default: '28'
+      fps_out:
+        description: 'Output FPS (keep 60 for ultra-smooth, or 30 for extra crispness at tiny size)'
+        required: false
+        default: '60'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compress:
+    name: Compress 228MB -> ~${{ inputs.target_mb || '28' }}MB (1080p)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Download latest rendered artifact (or use local .mp4)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p input_vid
+          # Find the latest successful run of the render workflow and download its artifact
+          RUN_ID=$(gh run list --workflow "render_domino_9000_20workers.yml" --status success --limit 1 --json databaseId --jq '.[0].databaseId' || true)
+          if [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ]; then
+            echo "Downloading artifact '${{ inputs.artifact_name || 'domino-9000-modi-dhruv-sarthak-1080p60' }}' from run $RUN_ID..."
+            gh run download "$RUN_ID" -n "${{ inputs.artifact_name || 'domino-9000-modi-dhruv-sarthak-1080p60' }}" -D input_vid
+          else
+            echo "No prior workflow artifact found — checking repo for .mp4..."
+            find . -maxdepth 3 -name "*.mp4" -exec cp {} input_vid/ \;
+          fi
+          IN_MP4=$(find input_vid -name "*.mp4" | head -n 1)
+          if [ -z "$IN_MP4" ]; then
+            echo "ERROR: No .mp4 found to compress!"
+            exit 1
+          fi
+          echo "IN_MP4=$IN_MP4" >> "$GITHUB_ENV"
+          ls -lh "$IN_MP4"
+
+      - name: High-Efficiency 2-Pass H.264 Compression (5x-10x Smaller, Zero Blur)
+        run: |
+          DUR=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$IN_MP4")
+          TARGET_MB=${{ inputs.target_mb || '28' }}
+          FPS_OUT=${{ inputs.fps_out || '60' }}
+          # Compute exact video bitrate (kbps) for target size, reserving 128 kbps for stereo card audio
+          V_KBPS=$(python3 -c "dur=float('$DUR'); mb=float('$TARGET_MB'); print(max(1200, int((mb*8192/dur) - 140)))")
+          echo "Duration=${DUR}s | Target=${TARGET_MB}MB | VideoBitrate=${V_KBPS}k | FPS=${FPS_OUT}"
+
+          # Gentle temporal denoise (hqdn3d) removes invisible grain that bloated the 228MB encode,
+          # preserving razor-sharp cards, portraits, shadows & floor reflections!
+          VF="hqdn3d=1.4:1.4:3.0:3.0,fps=${FPS_OUT}"
+
+          ffmpeg -y -loglevel warning -i "$IN_MP4" \
+            -vf "$VF" -c:v libx264 -preset slow -profile:v high -level 4.2 \
+            -b:v "${V_KBPS}k" -maxrate "$((V_KBPS * 3 / 2))k" -bufsize "$((V_KBPS * 3))k" \
+            -pix_fmt yuv420p -pass 1 -an -f mp4 /dev/null
+
+          ffmpeg -y -loglevel warning -i "$IN_MP4" \
+            -vf "$VF" -c:v libx264 -preset slow -profile:v high -level 4.2 \
+            -b:v "${V_KBPS}k" -maxrate "$((V_KBPS * 3 / 2))k" -bufsize "$((V_KBPS * 3))k" \
+            -pix_fmt yuv420p -pass 2 -c:a aac -b:a 128k -movflags +faststart \
+            domino_9000_compressed_1080p${FPS_OUT}.mp4
+
+          ORIG_BYTES=$(stat -c%s "$IN_MP4")
+          COMP_BYTES=$(stat -c%s "domino_9000_compressed_1080p${FPS_OUT}.mp4")
+          python3 -c "o=$ORIG_BYTES/1e6; c=$COMP_BYTES/1e6; print(f'Compressed {o:.1f} MB -> {c:.1f} MB ({o/c:.1f}x smaller!)')"
+
+      - name: Upload Compressed 1080p Video Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: domino-9000-compressed-1080p
+          path: domino_9000_compressed_1080p*.mp4
+          retention-days: 14
