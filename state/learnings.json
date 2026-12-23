@@ -22,6 +22,20 @@
         "zero_human_compliance": 10.0
       },
       "used_fallback": false
+    },
+    {
+      "date": "2026-12-22",
+      "topic": "The SS Schenectady Brittle Fracture",
+      "pillar": "real_life_incident",
+      "overall_score": 8.0,
+      "scores": {
+        "asset_detail": 8.0,
+        "lighting_contrast": 8.0,
+        "background_depth": 8.0,
+        "framing_safe_zone": 8.5,
+        "zero_human_compliance": 10.0
+      },
+      "used_fallback": true
     }
   ]
 }
