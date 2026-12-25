@@ -1,0 +1,177 @@
+name: Burj Khalifa v14 4K IMAX Cinema Render (20 Workers x 4 WebGL2 Tabs + Size-Only Compression)
+
+on:
+  workflow_dispatch:
+    inputs:
+      gdrive_folder_url:
+        description: "Public Google Drive FOLDER link (Burj_Khalifa_v14_4K_Cinema_Pack)"
+        type: string
+        required: true
+        default: "https://drive.google.com/drive/folders/12mNomxMhs0Xq8hnuui1xnbLoQd6OeRWq"
+      preview_only:
+        description: "true = fast 24-frame 4K preview contact sheet | false = full 59s 4K (2160x3840) 30fps Short"
+        type: boolean
+        default: true
+      tabs_per_worker:
+        description: "Parallel Chromium WebGL2 tabs per worker (MORETAB: 4 = 80 concurrent WebGL2 tabs)"
+        type: string
+        default: "4"
+      burn_captions:
+        description: "Burn 4K kinetic word-by-word animated captions & IMAX HUD badges (captions.ass)?"
+        type: boolean
+        default: true
+      compression_codec:
+        description: "Final 4K size-only compression (h265 = smallest file with zero quality drop, h264 = max legacy compatibility)"
+        type: choice
+        default: "h265"
+        options:
+          - "h265"
+          - "h264"
+
+jobs:
+  render:
+    name: 4K WebGL2 Worker ${{ matrix.worker }} (x${{ inputs.tabs_per_worker }} tabs)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install FFmpeg & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg python3-pip unzip
+          pip3 install -q -U gdown
+
+      - name: Download, Stitch & Unpack v14 4K Pack from Google Drive Folder
+        env:
+          GDRIVE_URL: ${{ inputs.gdrive_folder_url }}
+        run: |
+          mkdir -p dl_pack assets
+          if [[ "$GDRIVE_URL" == *"/folders/"* ]]; then
+            gdown --folder "$GDRIVE_URL" -O dl_pack --remaining-ok
+            cat $(ls -1 dl_pack/burj_v14_pack.zip.part_* | sort) > pack.zip
+          else
+            gdown --fuzzy "$GDRIVE_URL" -O pack.zip
+          fi
+          unzip -o pack.zip -d .
+          rm -rf dl_pack pack.zip
+          ls -lh assets/*.glb storyboard.json audio_master.mp3 captions.ass
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Render Assigned 4K (2160x3840) Frames (Multi-Tab Three.js WebGL2)
+        env:
+          WORKER_ID: ${{ matrix.worker }}
+          TOTAL_WORKERS: "20"
+          TABS_PER_WORKER: ${{ inputs.tabs_per_worker }}
+          PREVIEW_ONLY: ${{ inputs.preview_only }}
+          RENDER_W: "2160"
+          RENDER_H: "3840"
+          ASSETS_DIR: "./assets"
+          OUT_DIR: "./out"
+        run: node render_worker.mjs
+
+      - name: Upload Worker Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj4k-w-${{ matrix.worker }}
+          path: |
+            out/chunk_*.mp4
+            out/frames_w*/*.jpg
+          if-no-files-found: ignore
+          retention-days: 3
+
+  assemble:
+    name: Assemble 4K Short + Smart Size-Only Compression (Captions + IMAX Audio)
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install FFmpeg, Fonts & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core python3-pip unzip
+          pip3 install -q -U gdown
+
+      - name: Pull IMAX Audio Master & 4K Captions from Google Drive Folder
+        env:
+          GDRIVE_URL: ${{ inputs.gdrive_folder_url }}
+        run: |
+          mkdir -p dl_pack
+          if [[ "$GDRIVE_URL" == *"/folders/"* ]]; then
+            gdown --folder "$GDRIVE_URL" -O dl_pack --remaining-ok
+            cat $(ls -1 dl_pack/burj_v14_pack.zip.part_* | sort) > pack.zip
+          else
+            gdown --fuzzy "$GDRIVE_URL" -O pack.zip
+          fi
+          unzip -o pack.zip audio_master.mp3 captions.ass -d .
+          rm -rf dl_pack pack.zip
+          ls -lh audio_master.mp3 captions.ass
+
+      - name: Download All 20 4K Worker Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: burj4k-w-*
+          path: downloaded
+          merge-multiple: true
+
+      - name: Build 24-Frame 4K Preview Contact Sheet (if preview_only == true)
+        if: ${{ inputs.preview_only == true }}
+        run: |
+          mkdir -p all_frames
+          find downloaded -name "frame_*.jpg" -exec cp {} all_frames/ \;
+          ls -1 all_frames/frame_*.jpg | sort > flist.txt
+          ffmpeg -y -f concat -safe 0 -i <(sed "s/^/file '/;s/$/'/" flist.txt) \
+            -vf "scale=540:960,tile=6x4" -frames:v 1 preview_contact_sheet_4k.png
+          ls -lh preview_contact_sheet_4k.png
+
+      - name: Concatenate 4K, Burn Kinetic Captions, Mux IMAX Audio & Compress Size Only (if preview_only == false)
+        if: ${{ inputs.preview_only == false }}
+        env:
+          BURN_CAPS: ${{ inputs.burn_captions }}
+          CODEC: ${{ inputs.compression_codec }}
+        run: |
+          ls -1 downloaded/chunk_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > concat.txt
+          cat concat.txt
+
+          if [ "$BURN_CAPS" = "true" ]; then
+            VF="scale=2160:3840,setsar=1,fps=30,ass=captions.ass,format=yuv420p"
+          else
+            VF="scale=2160:3840,setsar=1,fps=30,format=yuv420p"
+          fi
+
+          # High-efficiency size-only compression: preserves full 2160x3840 4K sharpness while shrinking MB size!
+          if [ "$CODEC" = "h265" ]; then
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx265 -preset slow -crf 21 -tag:v hvc1 -pix_fmt yuv420p \
+              -x265-params "aq-mode=3:psy-rd=2.0:deblock=-1,-1" \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v14_4K_2160x3840_30fps.mp4
+          else
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx264 -preset slow -crf 21 -profile:v high -level 5.2 -pix_fmt yuv420p \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v14_4K_2160x3840_30fps.mp4
+          fi
+
+          ls -lh burj_khalifa_v14_4K_2160x3840_30fps.mp4
+
+      - name: Upload Final 4K Deliverable
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj-khalifa-v14-4K-imax-short
+          path: |
+            preview_contact_sheet_4k.png
+            burj_khalifa_v14_4K_2160x3840_30fps.mp4
+          if-no-files-found: ignore
+          retention-days: 7
