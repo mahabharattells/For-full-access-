@@ -1,0 +1,187 @@
+name: Burj Khalifa v15 Assemble-Only (Reuse Existing 4K Worker Artifacts)
+
+permissions:
+  actions: read
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Leave BLANK to auto-pick the latest run with burj4k-w-* artifacts, OR paste a specific Run ID from the Actions URL"
+        type: string
+        required: false
+        default: ""
+      gdrive_folder_url:
+        description: "Public Google Drive FOLDER link (only used when assembling full MP4 with audio & captions)"
+        type: string
+        required: false
+        default: "https://drive.google.com/drive/folders/10cvqbj2dbqVpA7h1cm4h9upsULXff1pK"
+      burn_captions:
+        description: "Burn 4K kinetic word-by-word captions & HUD badges (captions.ass) for full video?"
+        type: boolean
+        default: true
+      compression_codec:
+        description: "Final 4K size-only compression (h265 = smallest file with zero quality drop, h264 = max compatibility)"
+        type: choice
+        default: "h265"
+        options:
+          - "h265"
+          - "h264"
+
+jobs:
+  assemble:
+    name: Assemble Existing 4K Renders (No Re-Rendering)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve Source Workflow Run ID
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          if [ -n "$INPUT_RUN_ID" ]; then
+            RID="$INPUT_RUN_ID"
+            echo "Using user-specified Run ID: $RID"
+          else
+            RID=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.expired == false and (.name | startswith("burj4k-w-")))][0].workflow_run.id')
+            echo "Auto-detected latest Run ID with burj4k-w-* artifacts: $RID"
+          fi
+
+          if [ -z "$RID" ] || [ "$RID" = "null" ]; then
+            echo "::error::No active (non-expired) burj4k-w-* worker artifacts found in this repo."
+            exit 1
+          fi
+          echo "run_id=$RID" >> "$GITHUB_OUTPUT"
+
+      - name: Download Already-Rendered 4K Worker Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
+          pattern: burj4k-w-*
+          path: downloaded
+          merge-multiple: true
+
+      - name: Detect Downloaded Assets (Preview Frames vs Full 4K Chunks)
+        id: detect
+        run: |
+          CHUNKS=$(find downloaded -type f -name "chunk_*.mp4" | wc -l)
+          FRAMES=$(find downloaded -type f -name "frame_*.jpg" | wc -l)
+          echo "Found $CHUNKS video chunk(s) and $FRAMES preview frame(s)."
+          if [ "$CHUNKS" -gt 0 ]; then
+            echo "has_chunks=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_chunks=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$FRAMES" -gt 0 ]; then
+            echo "has_frames=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_frames=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$CHUNKS" -eq 0 ] && [ "$FRAMES" -eq 0 ]; then
+            echo "::error::Downloaded artifacts contained neither chunk_*.mp4 nor frame_*.jpg."
+            find downloaded -maxdepth 3
+            exit 1
+          fi
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Build 4K Preview Contact Sheet (from Existing Frames)
+        if: ${{ steps.detect.outputs.has_frames == 'true' }}
+        run: |
+          mkdir -p all_frames
+          find downloaded -type f -name "frame_*.jpg" -exec cp {} all_frames/ \;
+          ls -1 all_frames/frame_*.jpg | sort | sed "s/^/file '/;s/$/'/" > preview_concat.txt
+          cat preview_concat.txt
+          ffmpeg -y -f concat -safe 0 -i preview_concat.txt \
+            -vf "scale=540:960,tile=6x4" -frames:v 1 preview_contact_sheet_4k.png
+          ls -lh preview_contact_sheet_4k.png
+
+      - name: Pull IMAX Audio Master & 4K Captions from Google Drive (Full Video Only)
+        if: ${{ steps.detect.outputs.has_chunks == 'true' }}
+        env:
+          GDRIVE_URL: ${{ inputs.gdrive_folder_url }}
+        run: |
+          sudo apt-get install -y python3-pip unzip
+          pip3 install -q -U gdown
+          mkdir -p dl_pack
+          if [[ "$GDRIVE_URL" == *"/folders/"* ]]; then
+            gdown "$GDRIVE_URL" -O dl_pack --retries 3 || true
+          else
+            gdown --fuzzy "$GDRIVE_URL" -O pack.zip --retries 3 || true
+          fi
+
+          PARTS=$(find dl_pack -type f -name "*part_*" | sort)
+          if [ -z "$PARTS" ] && [ ! -f pack.zip ]; then
+            IDS=(
+              "1M283SUVnuXcso_EsLbBGTBUaUOCf5naR"
+              "1PGusZtvm-mfYSLMW73q4YpFrn7LLffk7"
+              "1DMXyZIKeAg_zi80_ek1paXX-bM32fkTf"
+              "1rwOB2s1qjYm9OzpMaXmI8LLWh4xKKYOq"
+              "19WVdyMM4v71ON8WkX7l50DEcciKVfe_5"
+              "1kRxXuKGPQZ8AJUPzxJLbWfbBf1AR1aNb"
+              "1GOvtttlIvRSUW0A0EOH8I6viH009huUP"
+              "1XxrdgPzknQpCZ90AyC_ZLpk4XNjWY0jI"
+              "1LB5v0Q6X2vZyB0xz2xrleV67yuN7cy_1"
+            )
+            for i in "${!IDS[@]}"; do
+              PNUM=$(printf "%02d" "$i")
+              gdown "https://drive.google.com/uc?id=${IDS[$i]}" -O "dl_pack/burj_v14_pack.zip.part_${PNUM}" --retries 3
+            done
+            PARTS=$(find dl_pack -type f -name "*part_*" | sort)
+          fi
+
+          if [ -n "$PARTS" ]; then
+            cat $PARTS > pack.zip
+          fi
+          unzip -o pack.zip audio_master.mp3 captions.ass -d .
+          rm -rf dl_pack pack.zip
+          ls -lh audio_master.mp3 captions.ass
+
+      - name: Assemble Full 4K Short + Captions + IMAX Audio + Size-Only Compression
+        if: ${{ steps.detect.outputs.has_chunks == 'true' }}
+        env:
+          BURN_CAPS: ${{ inputs.burn_captions }}
+          CODEC: ${{ inputs.compression_codec }}
+        run: |
+          find downloaded -type f -name "chunk_*.mp4" | sort | sed "s/^/file '/;s/$/'/" > concat.txt
+          cat concat.txt
+
+          if [ "$BURN_CAPS" = "true" ]; then
+            VF="scale=2160:3840,setsar=1,fps=30,ass=captions.ass,format=yuv420p"
+          else
+            VF="scale=2160:3840,setsar=1,fps=30,format=yuv420p"
+          fi
+
+          if [ "$CODEC" = "h265" ]; then
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx265 -preset slow -crf 21 -tag:v hvc1 -pix_fmt yuv420p \
+              -x265-params "aq-mode=3:psy-rd=2.0:deblock=-1,-1" \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          else
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx264 -preset slow -crf 21 -profile:v high -level 5.2 -pix_fmt yuv420p \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          fi
+
+          ls -lh burj_khalifa_v15_4K_2160x3840_30fps.mp4
+
+      - name: Upload Final Assembled 4K Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj-khalifa-v15-4K-assembled
+          path: |
+            preview_contact_sheet_4k.png
+            burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          if-no-files-found: error
+          retention-days: 7
