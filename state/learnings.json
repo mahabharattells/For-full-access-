@@ -7,7 +7,8 @@
     "HIGH-CONTRAST 3-POINT LIGHTING: Keep fill light low relative to key and rim lights (e.g., 4:1 ratio) so brushed metals, glass reflections, and glowing callouts pop on mobile screens.",
     "BLENDER 3.x/4.x SAFETY: Always use cine_kit.set_bsdf() and check bpy.app.build_options.openimagedenoise before enabling Cycles denoising.",
     "Never render against a flat, untextured background; always utilize a layered environment with depth-of-field to avoid the 'floating primitive' look.",
-    "Never render raw primitives; every object must have Smooth Shading, a Bevel modifier, and a layered material to pass professional scrutiny."
+    "Never render raw primitives; every object must have Smooth Shading, a Bevel modifier, and a layered material to pass professional scrutiny.",
+    "Never render bare primitive meshes; enforce automated bevel, smoothing, and multi-point lighting setup on every shot."
   ],
   "episodes": [
     {
@@ -49,6 +50,20 @@
         "background_depth": 1.0,
         "framing_safe_zone": 4.5,
         "zero_human_compliance": 10.0
+      },
+      "used_fallback": false
+    },
+    {
+      "date": "2026-12-25",
+      "topic": "The Birth of the Microwave",
+      "pillar": "accidental_invention",
+      "overall_score": 4.2,
+      "scores": {
+        "asset_detail": 3.0,
+        "lighting_contrast": 3.2,
+        "background_depth": 3.0,
+        "framing_safe_zone": 4.5,
+        "zero_human_compliance": 7.5
       },
       "used_fallback": false
     }
