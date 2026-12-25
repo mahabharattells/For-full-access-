@@ -1,0 +1,260 @@
+name: Burj Khalifa v16 Hybrid 4K IMAX Cinema Render (8 Parallel Workers)
+
+on:
+  workflow_dispatch:
+    inputs:
+      plates_folder_url:
+        description: "Public Google Drive FOLDER link containing your 8 cinema plates (scene_01..scene_08)"
+        type: string
+        required: true
+        default: "https://drive.google.com/drive/folders/1PHNZPIBQkFpCg716kKsKV9j80WK9vJ6B"
+      audio_pack_folder_url:
+        description: "Public Google Drive FOLDER link containing audio_master.mp3 & captions.ass (Burj_Khalifa_v15_4K_Cinema_Pack)"
+        type: string
+        required: true
+        default: "https://drive.google.com/drive/folders/10cvqbj2dbqVpA7h1cm4h9upsULXff1pK"
+      burn_captions:
+        description: "Burn 4K kinetic word-by-word animated captions & IMAX HUD badges (captions.ass)?"
+        type: boolean
+        default: true
+      compression_codec:
+        description: "Final 4K size-only compression (h265 = smallest file with zero quality drop, h264 = max compatibility)"
+        type: choice
+        default: "h265"
+        options:
+          - "h265"
+          - "h264"
+
+jobs:
+  animate_scene:
+    name: 4K Cinema Motion — Scene ${{ matrix.scene }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - name: Install FFmpeg, OpenCV & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg python3-pip
+          pip3 install -q -U gdown opencv-python-headless numpy
+
+      - name: Download 8 Cinema Plates from Google Drive
+        env:
+          PLATES_URL: ${{ inputs.plates_folder_url }}
+          SID: ${{ matrix.scene }}
+        run: |
+          sleep $((SID % 4))
+          mkdir -p dl_plates
+          gdown "$PLATES_URL" -O dl_plates --retries 3
+          find dl_plates -type f \( -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \) | sort > plates_list.txt
+          cat plates_list.txt
+          COUNT=$(wc -l < plates_list.txt)
+          if [ "$COUNT" -lt "$SID" ]; then
+            echo "::error::Expected at least $SID image plates in Drive folder, found $COUNT."
+            exit 1
+          fi
+
+      - name: Render Sub-Pixel Smooth 4K (2160x3840) 30fps Cinema Motion
+        env:
+          SID: ${{ matrix.scene }}
+        run: |
+          cat << 'PY_EOF' > animate_plate.py
+          import os, sys, math, subprocess
+          import cv2
+          import numpy as np
+
+          sid = int(os.environ["SID"])
+          with open("plates_list.txt") as f:
+              plates = [line.strip() for line in f if line.strip()]
+          img_path = plates[sid - 1]
+          print(f"Scene {sid}: animating {img_path}")
+
+          # Cinema timing (total = 59.0s + crossfade overlap) & distinct camera moves per scene
+          # (duration_sec, z0, z1, px0, px1, py0, py1, roll_deg)
+          MOVES = {
+              1: (7.8, 1.00, 1.18,  0.00,  0.00,  0.03, -0.04,  0.35),  # Hook: dramatic aerial push-in toward spire
+              2: (7.8, 1.12, 1.24,  0.00,  0.00, -0.09,  0.09, -0.20),  # 192 Piles: smooth vertical tilt down into bedrock
+              3: (7.8, 1.04, 1.20, -0.04,  0.04,  0.02, -0.03,  0.30),  # Y-Core: subtle crane drift + push-in
+              4: (7.8, 1.08, 1.22,  0.02, -0.02,  0.07, -0.07, -0.35),  # Wind Mist: dramatic upward tilt along setbacks
+              5: (7.8, 1.02, 1.19, -0.03,  0.03,  0.03, -0.02,  0.25),  # Ice Mixer: steady documentary push on ice chute
+              6: (7.8, 1.04, 1.20,  0.03, -0.03, -0.04,  0.05, -0.25),  # Midnight Pour: slow dolly into illuminated rebar
+              7: (7.4, 1.10, 1.24,  0.00,  0.00,  0.07, -0.07,  0.30),  # 700m Crane: vertigo tilt-up above cloud sea
+              8: (7.6, 1.18, 1.02,  0.00,  0.00, -0.04,  0.03, -0.20),  # Finale: majestic pull-back reveal of full tower
+          }
+          dur, z0, z1, px0, px1, py0, py1, roll_max = MOVES[sid]
+          fps = 30
+          total_frames = int(round(dur * fps))
+          W, H = 2160, 3840
+
+          src = cv2.imread(img_path, cv2.IMREAD_COLOR)
+          if src is None:
+              raise RuntimeError(f"Failed to read {img_path}")
+
+          # Fit-cover upscale to 4K base canvas with Lanczos4
+          sh, sw = src.shape[:2]
+          scale_base = max(W / sw, H / sh) * 1.02
+          bw, bh = int(round(sw * scale_base)), int(round(sh * scale_base))
+          base = cv2.resize(src, (bw, bh), interpolation=cv2.INTER_LANCZOS4)
+
+          # Precompute subtle cinematic vignette mask (float32)
+          yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+          nx = (xx / W - 0.5) * 2.0
+          ny = (yy / H - 0.5) * 2.0
+          r2 = nx * nx + ny * ny
+          vig = np.clip(1.0 - 0.14 * r2, 0.78, 1.0)[..., None]
+
+          out_mp4 = f"scene_{sid:02d}.mp4"
+          cmd = [
+              "ffmpeg", "-y",
+              "-f", "rawvideo", "-vcodec", "rawvideo",
+              "-s", f"{W}x{H}", "-pix_fmt", "bgr24", "-r", str(fps),
+              "-i", "-",
+              "-c:v", "libx264", "-preset", "fast", "-crf", "15",
+              "-pix_fmt", "yuv420p", out_mp4
+          ]
+          proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+
+          cx_src, cy_src = bw / 2.0, bh / 2.0
+          cx_dst, cy_dst = W / 2.0, H / 2.0
+
+          for i in range(total_frames):
+              t = i / max(1, total_frames - 1)
+              # Smooth cosine ease-in-out
+              e = 0.5 - 0.5 * math.cos(math.pi * t)
+              z = z0 + (z1 - z0) * e
+              px = (px0 + (px1 - px0) * e) * W
+              py = (py0 + (py1 - py0) * e) * H
+              # Subtle organic cinema camera breathing
+              breath_x = math.sin(t * math.pi * 2.0) * 4.0
+              breath_y = math.cos(t * math.pi * 1.5) * 3.0
+              ang = roll_max * math.sin(t * math.pi)
+
+              M = cv2.getRotationMatrix2D((cx_src + px + breath_x, cy_src + py + breath_y), ang, z)
+              M[0, 2] += (cx_dst - (cx_src + px + breath_x))
+              M[1, 2] += (cy_dst - (cy_src + py + breath_y))
+
+              frame = cv2.warpAffine(
+                  base, M, (W, H),
+                  flags=cv2.INTER_CUBIC,
+                  borderMode=cv2.BORDER_REFLECT_101
+              )
+              # Apply subtle vignette
+              frame = np.clip(frame.astype(np.float32) * vig, 0, 255).astype(np.uint8)
+              proc.stdin.write(frame.tobytes())
+
+          proc.stdin.close()
+          ret = proc.wait()
+          if ret != 0:
+              sys.exit(ret)
+          print(f"Done: {out_mp4} ({total_frames} frames)")
+          PY_EOF
+          python3 animate_plate.py
+          ls -lh scene_*.mp4
+
+      - name: Upload Animated 4K Scene
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj-v16-scene-${{ matrix.scene }}
+          path: scene_*.mp4
+          retention-days: 3
+
+  assemble:
+    name: Assemble 4K Hybrid Cinema Short (Crossfades + Captions + IMAX Audio + Size Compression)
+    needs: animate_scene
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install FFmpeg, Fonts & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core python3-pip unzip
+          pip3 install -q -U gdown
+
+      - name: Download All 8 Animated 4K Scenes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: burj-v16-scene-*
+          path: scenes
+          merge-multiple: true
+
+      - name: Pull IMAX Audio Master & 4K Captions from Google Drive
+        env:
+          GDRIVE_URL: ${{ inputs.audio_pack_folder_url }}
+        run: |
+          mkdir -p dl_pack
+          gdown "$GDRIVE_URL" -O dl_pack --retries 3 || true
+          PARTS=$(find dl_pack -type f -name "*part_*" | sort)
+          if [ -z "$PARTS" ]; then
+            IDS=(
+              "1M283SUVnuXcso_EsLbBGTBUaUOCf5naR"
+              "1PGusZtvm-mfYSLMW73q4YpFrn7LLffk7"
+              "1DMXyZIKeAg_zi80_ek1paXX-bM32fkTf"
+              "1rwOB2s1qjYm9OzpMaXmI8LLWh4xKKYOq"
+              "19WVdyMM4v71ON8WkX7l50DEcciKVfe_5"
+              "1kRxXuKGPQZ8AJUPzxJLbWfbBf1AR1aNb"
+              "1GOvtttlIvRSUW0A0EOH8I6viH009huUP"
+              "1XxrdgPzknQpCZ90AyC_ZLpk4XNjWY0jI"
+              "1LB5v0Q6X2vZyB0xz2xrleV67yuN7cy_1"
+            )
+            for i in "${!IDS[@]}"; do
+              PNUM=$(printf "%02d" "$i")
+              gdown "https://drive.google.com/uc?id=${IDS[$i]}" -O "dl_pack/burj_v14_pack.zip.part_${PNUM}" --retries 3
+            done
+            PARTS=$(find dl_pack -type f -name "*part_*" | sort)
+          fi
+          cat $PARTS > pack.zip
+          unzip -o pack.zip audio_master.mp3 captions.ass -d .
+          rm -rf dl_pack pack.zip
+          ls -lh audio_master.mp3 captions.ass
+
+      - name: Stitch with Smooth Cinema Crossfades, Burn 4K Captions, Mux Audio & Compress Size Only
+        env:
+          BURN_CAPS: ${{ inputs.burn_captions }}
+          CODEC: ${{ inputs.compression_codec }}
+        run: |
+          # Build smooth 0.45s xfade chain across all 8 4K scenes
+          # Scene durations: 7.8, 7.8, 7.8, 7.8, 7.8, 7.8, 7.4, 7.6 (xfade=0.45s -> total ~59.0s)
+          FC="[0:v][1:v]xfade=transition=fade:duration=0.45:offset=7.35[v01];"
+          FC="${FC}[v01][2:v]xfade=transition=fade:duration=0.45:offset=14.70[v02];"
+          FC="${FC}[v02][3:v]xfade=transition=fade:duration=0.45:offset=22.05[v03];"
+          FC="${FC}[v03][4:v]xfade=transition=fade:duration=0.45:offset=29.40[v04];"
+          FC="${FC}[v04][5:v]xfade=transition=fade:duration=0.45:offset=36.75[v05];"
+          FC="${FC}[v05][6:v]xfade=transition=fade:duration=0.45:offset=44.10[v06];"
+          FC="${FC}[v06][7:v]xfade=transition=fade:duration=0.45:offset=51.05[vcat];"
+
+          if [ "$BURN_CAPS" = "true" ]; then
+            FC="${FC}[vcat]scale=2160:3840,setsar=1,fps=30,ass=captions.ass,format=yuv420p[vout]"
+          else
+            FC="${FC}[vcat]scale=2160:3840,setsar=1,fps=30,format=yuv420p[vout]"
+          fi
+
+          if [ "$CODEC" = "h265" ]; then
+            ffmpeg -y \
+              -i scenes/scene_01.mp4 -i scenes/scene_02.mp4 -i scenes/scene_03.mp4 -i scenes/scene_04.mp4 \
+              -i scenes/scene_05.mp4 -i scenes/scene_06.mp4 -i scenes/scene_07.mp4 -i scenes/scene_08.mp4 \
+              -i audio_master.mp3 \
+              -filter_complex "$FC" \
+              -map "[vout]" -map 8:a:0 \
+              -c:v libx265 -preset slow -crf 21 -tag:v hvc1 -pix_fmt yuv420p \
+              -x265-params "aq-mode=3:psy-rd=2.0:deblock=-1,-1" \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v16_hybrid_4K_2160x3840_30fps.mp4
+          else
+            ffmpeg -y \
+              -i scenes/scene_01.mp4 -i scenes/scene_02.mp4 -i scenes/scene_03.mp4 -i scenes/scene_04.mp4 \
+              -i scenes/scene_05.mp4 -i scenes/scene_06.mp4 -i scenes/scene_07.mp4 -i scenes/scene_08.mp4 \
+              -i audio_master.mp3 \
+              -filter_complex "$FC" \
+              -map "[vout]" -map 8:a:0 \
+              -c:v libx264 -preset slow -crf 21 -profile:v high -level 5.2 -pix_fmt yuv420p \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v16_hybrid_4K_2160x3840_30fps.mp4
+          fi
+
+          ls -lh burj_khalifa_v16_hybrid_4K_2160x3840_30fps.mp4
+
+      - name: Upload Final 4K Hybrid Cinema Short
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj-khalifa-v16-hybrid-4K-short
+          path: burj_khalifa_v16_hybrid_4K_2160x3840_30fps.mp4
+          retention-days: 7
