@@ -1,0 +1,599 @@
+name: Burj Khalifa v15 4K Balanced Cinema Render (20 Workers x 4 WebGL2 Tabs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      gdrive_folder_url:
+        description: "Public Google Drive FOLDER link (Burj_Khalifa_v14_4K_Cinema_Pack)"
+        type: string
+        required: true
+        default: "https://drive.google.com/drive/folders/12mNomxMhs0Xq8hnuui1xnbLoQd6OeRWq"
+      preview_only:
+        description: "true = fast 24-frame 4K preview contact sheet | false = full 59s 4K (2160x3840) 30fps Short"
+        type: boolean
+        default: true
+      tabs_per_worker:
+        description: "Parallel Chromium WebGL2 tabs per worker (MORETAB: 4 = 80 concurrent WebGL2 tabs)"
+        type: string
+        default: "4"
+      burn_captions:
+        description: "Burn 4K kinetic word-by-word animated captions & IMAX HUD badges (captions.ass)?"
+        type: boolean
+        default: true
+      compression_codec:
+        description: "Final 4K size-only compression (h265 = smallest file with zero quality drop, h264 = max legacy compatibility)"
+        type: choice
+        default: "h265"
+        options:
+          - "h265"
+          - "h264"
+
+jobs:
+  render:
+    name: 4K WebGL2 Worker ${{ matrix.worker }} (x${{ inputs.tabs_per_worker }} tabs)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install FFmpeg & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg python3-pip unzip
+          pip3 install -q -U gdown
+
+      - name: Download, Stitch & Unpack Pack from Google Drive Folder (Fixed gdown)
+        env:
+          GDRIVE_URL: ${{ inputs.gdrive_folder_url }}
+        run: |
+          mkdir -p dl_pack assets
+          if [[ "$GDRIVE_URL" == *"/folders/"* ]]; then
+            gdown --folder "$GDRIVE_URL" -O dl_pack
+            cat $(ls -1 dl_pack/burj_v14_pack.zip.part_* | sort) > pack.zip
+          else
+            gdown --fuzzy "$GDRIVE_URL" -O pack.zip
+          fi
+          unzip -o pack.zip -d .
+          rm -rf dl_pack pack.zip
+          ls -lh assets/*.glb storyboard.json audio_master.mp3 captions.ass
+
+      - name: Apply v15 Balanced Cinema Lighting & Zero-Blowout Engine (scene.html)
+        run: |
+          cat << 'SCENE_EOF' > scene.html
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8" />
+          <title>Burj Khalifa v15 Balanced 4K Cinema Engine</title>
+          <style>
+            html, body { margin: 0; padding: 0; overflow: hidden; background: #000; }
+            canvas { display: block; }
+          </style>
+          <script type="importmap">
+          {
+            "imports": {
+              "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+              "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+            }
+          }
+          </script>
+          </head>
+          <body>
+          <script type="module">
+          import * as THREE from 'three';
+          import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+          import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+          import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+          import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+          import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+          import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+          import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+          const params = new URLSearchParams(location.search);
+          const W = parseInt(params.get('w') || '2160', 10);
+          const H = parseInt(params.get('h') || '3840', 10);
+
+          const renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: true,
+            powerPreference: 'high-performance'
+          });
+          renderer.setSize(W, H, false);
+          renderer.setPixelRatio(1);
+          renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = 0.92;
+          renderer.shadowMap.enabled = true;
+          renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+          document.body.appendChild(renderer.domElement);
+
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(45, W / H, 0.05, 350);
+
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          const envRT = pmrem.fromScene(new RoomEnvironment(renderer), 0.04);
+          scene.environment = envRT.texture;
+          scene.environmentIntensity = 0.65;
+
+          const CinemaShader = {
+            uniforms: {
+              tDiffuse: { value: null },
+              uTime: { value: 0.0 },
+              uCA: { value: 0.0012 },
+              uVignette: { value: 0.30 }
+            },
+            vertexShader: `
+              varying vec2 vUv;
+              void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+            `,
+            fragmentShader: `
+              uniform sampler2D tDiffuse;
+              uniform float uTime;
+              uniform float uCA;
+              uniform float uVignette;
+              varying vec2 vUv;
+              float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+              void main() {
+                vec2 dir = vUv - 0.5;
+                float dist = length(dir);
+                vec2 off = dir * uCA * dist * 2.0;
+                vec3 col = vec3(
+                  texture2D(tDiffuse, vUv + off).r,
+                  texture2D(tDiffuse, vUv).g,
+                  texture2D(tDiffuse, vUv - off).b
+                );
+                col = mix(col, col * col * (3.0 - 2.0 * col), 0.12);
+                float vig = 1.0 - smoothstep(0.42, 0.95, dist) * uVignette;
+                col *= vig;
+                float grain = (hash(vUv * 1200.0 + uTime * 17.0) - 0.5) * 0.012;
+                gl_FragColor = vec4(clamp(col + grain, 0.0, 1.0), 1.0);
+              }
+            `
+          };
+
+          const composer = new EffectComposer(renderer);
+          const renderPass = new RenderPass(scene, camera);
+          const bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.14, 0.42, 0.95);
+          const cinemaPass = new ShaderPass(CinemaShader);
+          const outputPass = new OutputPass();
+          composer.addPass(renderPass);
+          composer.addPass(bloomPass);
+          composer.addPass(cinemaPass);
+          composer.addPass(outputPass);
+
+          const loader = new GLTFLoader();
+          const modelCache = new Map();
+          let activeRoot = null;
+          let activeMode = null;
+          let activeLightsGroup = new THREE.Group();
+          let activeParticles = null;
+          let pulsingLights = [];
+          scene.add(activeLightsGroup);
+
+          function clearLights() {
+            while (activeLightsGroup.children.length > 0) activeLightsGroup.remove(activeLightsGroup.children[0]);
+            pulsingLights = [];
+          }
+
+          function makeSoftSpriteTex() {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            g.addColorStop(0.0, 'rgba(215,235,250,0.65)');
+            g.addColorStop(0.45, 'rgba(170,210,240,0.24)');
+            g.addColorStop(1.0, 'rgba(140,190,230,0.0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, 64, 64);
+            return new THREE.CanvasTexture(c);
+          }
+          const spriteTex = makeSoftSpriteTex();
+
+          // Balanced non-blinding volumetric wind/mist particles (NormalBlending so Burj Khalifa stays 100% razor-clear!)
+          function buildParticleSystem(mode) {
+            if (activeParticles) {
+              scene.remove(activeParticles.points);
+              activeParticles.points.geometry.dispose();
+              activeParticles.points.material.dispose();
+              activeParticles = null;
+            }
+            if (mode === 'aerospace_dark') {
+              const N = 3200;
+              const pos = new Float32Array(N * 3);
+              const col = new Float32Array(N * 3);
+              const seeds = new Float32Array(N * 4);
+              for (let i = 0; i < N; i++) {
+                seeds[i * 4 + 0] = (i * 0.6180339887) % 1.0;
+                seeds[i * 4 + 1] = 0.40 + ((i * 0.381966) % 1.0) * 5.55;
+                seeds[i * 4 + 2] = (((i * 0.754877) % 1.0) - 0.5) * 4.4;
+                seeds[i * 4 + 3] = 2.4 + ((i * 0.56984) % 1.0) * 2.0;
+                const isCyan = (i % 6 === 0);
+                const isGold = (i % 11 === 0);
+                col[i * 3 + 0] = isGold ? 0.92 : (isCyan ? 0.35 : 0.72);
+                col[i * 3 + 1] = isGold ? 0.68 : (isCyan ? 0.80 : 0.80);
+                col[i * 3 + 2] = isGold ? 0.35 : 0.90;
+              }
+              const geo = new THREE.BufferGeometry();
+              geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+              geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+              const mat = new THREE.PointsMaterial({
+                size: 0.14,
+                map: spriteTex,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.26,
+                depthWrite: false,
+                blending: THREE.NormalBlending
+              });
+              const pts = new THREE.Points(geo, mat);
+              scene.add(pts);
+              activeParticles = { points: pts, seeds, count: N, mode };
+            } else if (mode === 'midnight_dubai') {
+              const N = 850;
+              const pos = new Float32Array(N * 3);
+              const col = new Float32Array(N * 3);
+              const seeds = new Float32Array(N * 4);
+              for (let i = 0; i < N; i++) {
+                seeds[i * 4 + 0] = (((i * 0.618) % 1.0) - 0.5) * 9.5;
+                seeds[i * 4 + 1] = ((i * 0.381) % 1.0) * 5.0;
+                seeds[i * 4 + 2] = (((i * 0.754) % 1.0) - 0.5) * 8.5;
+                seeds[i * 4 + 3] = 0.35 + ((i * 0.569) % 1.0) * 0.75;
+                const isSpark = (i % 7 === 0);
+                col[i * 3 + 0] = 0.95;
+                col[i * 3 + 1] = isSpark ? 0.55 : 0.78;
+                col[i * 3 + 2] = isSpark ? 0.15 : 0.62;
+              }
+              const geo = new THREE.BufferGeometry();
+              geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+              geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+              const mat = new THREE.PointsMaterial({
+                size: 0.065,
+                map: spriteTex,
+                vertexColors: true,
+                transparent: true,
+                opacity: 0.30,
+                depthWrite: false,
+                blending: THREE.NormalBlending
+              });
+              const pts = new THREE.Points(geo, mat);
+              scene.add(pts);
+              activeParticles = { points: pts, seeds, count: N, mode };
+            }
+          }
+
+          function updateParticles(t) {
+            if (!activeParticles) return;
+            const pos = activeParticles.points.geometry.attributes.position.array;
+            const s = activeParticles.seeds;
+            const N = activeParticles.count;
+            if (activeParticles.mode === 'aerospace_dark') {
+              for (let i = 0; i < N; i++) {
+                const u = (s[i * 4 + 0] + t * s[i * 4 + 3] * 0.11) % 1.0;
+                const y0 = s[i * 4 + 1];
+                const z0 = s[i * 4 + 2];
+                const x = -4.0 + u * 8.8;
+                const rTow = Math.max(0.18, 1.08 * (1.0 - y0 / 6.3));
+                const defl = Math.exp(-((x / (rTow * 1.35)) ** 2));
+                const zSign = z0 >= 0 ? 1.0 : -1.0;
+                let z = z0 + zSign * (rTow * 0.92) * defl;
+                let y = y0 + 0.20 * defl * Math.sin(y0 * 1.6 + i * 0.1);
+                if (x > 0.25) {
+                  const wake = Math.min(1.0, (x - 0.25) / 3.4);
+                  const ph = (x - 0.25) * 2.4 - t * 3.8 + i * 0.13;
+                  const amp = (0.28 + 0.34 * wake) * (1.0 - 0.32 * (y0 / 6.0));
+                  z += Math.sin(ph) * amp * zSign;
+                  y += Math.cos(ph * 1.18) * amp * 0.60;
+                }
+                pos[i * 3 + 0] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+              }
+            } else if (activeParticles.mode === 'midnight_dubai') {
+              for (let i = 0; i < N; i++) {
+                pos[i * 3 + 0] = s[i * 4 + 0] + Math.sin(t * 0.8 + i) * 0.16;
+                pos[i * 3 + 1] = (s[i * 4 + 1] + t * s[i * 4 + 3] * 0.42) % 5.2;
+                pos[i * 3 + 2] = s[i * 4 + 2] + Math.cos(t * 0.7 + i) * 0.16;
+              }
+            }
+            activeParticles.points.geometry.attributes.position.needsUpdate = true;
+          }
+
+          function makeSkyTexture(topHex, midHex, botHex) {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 512;
+            const ctx = c.getContext('2d');
+            const g = ctx.createLinearGradient(0, 0, 0, 512);
+            g.addColorStop(0.0, topHex);
+            g.addColorStop(0.48, midHex);
+            g.addColorStop(0.56, botHex);
+            g.addColorStop(1.0, botHex);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, 64, 512);
+            const tex = new THREE.CanvasTexture(c);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            return tex;
+          }
+
+          // Clamp all GLB material emissives & night concrete albedos so ZERO white blowout can ever happen!
+          function sanitizeMaterials(modelRoot, mode) {
+            if (modelRoot.userData.__sanitized === mode) return;
+            modelRoot.traverse((obj) => {
+              if (!obj.isMesh || !obj.material) return;
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+              const mat = obj.material;
+              const nm = (mat.name || '').toLowerCase();
+              if (mat.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) {
+                if (mode === 'aerospace_dark') {
+                  if (nm.includes('mist') || nm.includes('smoke')) {
+                    mat.emissive.setRGB(0, 0, 0);
+                    mat.transparent = true;
+                    mat.opacity = 0.42;
+                    mat.depthWrite = false;
+                  } else if (nm.includes('led') || nm.includes('ring')) {
+                    mat.emissiveIntensity = 0.35;
+                  } else {
+                    mat.emissiveIntensity = 0.55;
+                  }
+                } else if (mode === 'midnight_dubai') {
+                  mat.emissiveIntensity = nm.includes('floodlight') ? 0.45 : 0.50;
+                } else {
+                  mat.emissiveIntensity = nm.includes('cloud') ? 0.05 : 0.40;
+                }
+              }
+              if (mode === 'midnight_dubai' && mat.color) {
+                if (nm.includes('concrete') || nm.includes('slab') || nm.includes('deck') || nm.includes('barrier') || nm.includes('ground') || nm.includes('pad')) {
+                  mat.color.multiplyScalar(0.38);
+                  mat.roughness = Math.max(mat.roughness || 0.5, 0.48);
+                }
+              }
+            });
+            modelRoot.userData.__sanitized = mode;
+          }
+
+          function setupModeLighting(mode, modelRoot) {
+            clearLights();
+            buildParticleSystem(mode);
+            sanitizeMaterials(modelRoot, mode);
+
+            if (mode === 'golden_dubai') {
+              scene.background = makeSkyTexture('#092872', '#3278cc', '#e4b078');
+              scene.fog = new THREE.FogExp2(0xdcb48a, 0.012);
+              scene.environmentIntensity = 0.65;
+              bloomPass.strength = 0.12; bloomPass.threshold = 0.96;
+              const sun = new THREE.DirectionalLight(0xffcf94, 2.25);
+              sun.position.set(-18, 13, 15);
+              sun.castShadow = true;
+              sun.shadow.mapSize.set(2048, 2048);
+              sun.shadow.camera.near = 1; sun.shadow.camera.far = 65;
+              const d = 16;
+              sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+              sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+              sun.shadow.bias = -0.0005;
+              activeLightsGroup.add(sun);
+              activeLightsGroup.add(new THREE.HemisphereLight(0x7cb8f5, 0xb88c5e, 0.65));
+            } else if (mode === 'aerospace_dark') {
+              scene.background = new THREE.Color(0x040914);
+              scene.fog = new THREE.FogExp2(0x040914, 0.018);
+              scene.environmentIntensity = 0.45;
+              bloomPass.strength = 0.18; bloomPass.threshold = 0.90;
+              // Crisp architectural key light on Burj Khalifa so all 27 setbacks are 100% razor-clear!
+              const key = new THREE.DirectionalLight(0xd4eaff, 1.85);
+              key.position.set(8, 12, 10);
+              activeLightsGroup.add(key);
+              const backRim = new THREE.DirectionalLight(0x4aa8ff, 0.85);
+              backRim.position.set(-10, 6, -8);
+              activeLightsGroup.add(backRim);
+              const cyan = new THREE.PointLight(0x22d4ff, 3.2, 14, 2.0);
+              cyan.position.set(-3.4, 3.2, 2.8);
+              activeLightsGroup.add(cyan);
+              pulsingLights.push({ light: cyan, base: 3.2, amp: 0.6, freq: 2.8, phase: 0.0 });
+              const amber = new THREE.PointLight(0xff9030, 2.4, 14, 2.0);
+              amber.position.set(3.6, 3.4, -2.6);
+              activeLightsGroup.add(amber);
+              pulsingLights.push({ light: amber, base: 2.4, amp: 0.5, freq: 2.4, phase: 1.4 });
+              activeLightsGroup.add(new THREE.HemisphereLight(0x3a6290, 0x0a1220, 0.48));
+            } else if (mode === 'midnight_dubai') {
+              scene.background = makeSkyTexture('#020510', '#081228', '#1a1414');
+              scene.fog = new THREE.FogExp2(0x060d1c, 0.022);
+              scene.environmentIntensity = 0.22;
+              bloomPass.strength = 0.20; bloomPass.threshold = 0.88;
+              const moon = new THREE.DirectionalLight(0x6696d8, 0.65);
+              moon.position.set(-10, 14, -10);
+              activeLightsGroup.add(moon);
+              // Controlled warm tungsten stadium pools (moody dark night cinema, ZERO white floor blowout!)
+              for (const [fx, fz] of [[-3.6, -3.0], [3.6, -3.0], [-3.6, 3.0], [3.6, 3.0]]) {
+                const fl = new THREE.PointLight(0xffd28c, 4.6, 11.0, 2.0);
+                fl.position.set(fx, 3.6, fz);
+                activeLightsGroup.add(fl);
+              }
+              activeLightsGroup.add(new THREE.HemisphereLight(0x1e325c, 0x100d0a, 0.30));
+            } else {
+              scene.background = makeSkyTexture('#0c1422', '#1a283c', '#101824');
+              scene.fog = null;
+              scene.environmentIntensity = 0.68;
+              bloomPass.strength = 0.14; bloomPass.threshold = 0.95;
+              const key = new THREE.DirectionalLight(0xfff0d8, 2.15);
+              key.position.set(12, 14, 10);
+              key.castShadow = true;
+              key.shadow.mapSize.set(2048, 2048);
+              activeLightsGroup.add(key);
+              const rim = new THREE.DirectionalLight(0x78b8ff, 0.95);
+              rim.position.set(-12, 8, -10);
+              activeLightsGroup.add(rim);
+              activeLightsGroup.add(new THREE.HemisphereLight(0x8cb0d4, 0x322a22, 0.58));
+            }
+
+            // At most 3 gentle, spatially separated practical accent lights (never stack on top of each other!)
+            const placed = [];
+            modelRoot.traverse((obj) => {
+              if (!obj.isMesh || !obj.material || placed.length >= 3) return;
+              const mat = obj.material;
+              if (mat.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.8 && (mat.emissiveIntensity || 1) > 0.2) {
+                obj.geometry.computeBoundingBox();
+                const c = new THREE.Vector3();
+                obj.geometry.boundingBox.getCenter(c);
+                obj.localToWorld(c);
+                if (placed.every((p) => p.distanceTo(c) > 2.2)) {
+                  const pl = new THREE.PointLight(mat.emissive.clone(), 1.2, 5.5, 2.0);
+                  pl.position.copy(c);
+                  activeLightsGroup.add(pl);
+                  placed.push(c);
+                }
+              }
+            });
+          }
+
+          window.__loadAndRender = async function(cfg) {
+            let root = modelCache.get(cfg.glb);
+            if (!root) {
+              const gltf = await loader.loadAsync('/assets/' + cfg.glb);
+              root = gltf.scene;
+              modelCache.set(cfg.glb, root);
+            }
+            if (activeRoot !== root || activeMode !== cfg.mode) {
+              if (activeRoot) scene.remove(activeRoot);
+              scene.add(root);
+              activeRoot = root;
+              activeMode = cfg.mode;
+              setupModeLighting(cfg.mode, root);
+            }
+            const t = cfg.time || 0;
+            updateParticles(t);
+            for (const p of pulsingLights) {
+              p.light.intensity = p.base + p.amp * Math.sin(t * p.freq + p.phase);
+            }
+            cinemaPass.uniforms.uTime.value = t;
+            cinemaPass.uniforms.uCA.value = cfg.ca || 0.0012;
+            // Subtle cut-flash capped gently so exposure never blows out
+            const expBoost = Math.min(0.10, (cfg.exposure ? cfg.exposure - 1.03 : 0) * 0.28);
+            renderer.toneMappingExposure = 0.92 + Math.max(0, expBoost);
+            camera.fov = cfg.fov || 45;
+            camera.updateProjectionMatrix();
+            camera.position.set(cfg.cam[0], cfg.cam[1], cfg.cam[2]);
+            camera.lookAt(cfg.tgt[0], cfg.tgt[1], cfg.tgt[2]);
+            if (cfg.roll) camera.rotateZ(cfg.roll);
+            composer.render();
+            return renderer.domElement.toDataURL('image/jpeg', 0.95);
+          };
+
+          window.__ready = true;
+          </script>
+          </body>
+          </html>
+          SCENE_EOF
+
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Render Assigned 4K (2160x3840) Frames (Multi-Tab Three.js WebGL2)
+        env:
+          WORKER_ID: ${{ matrix.worker }}
+          TOTAL_WORKERS: "20"
+          TABS_PER_WORKER: ${{ inputs.tabs_per_worker }}
+          PREVIEW_ONLY: ${{ inputs.preview_only }}
+          RENDER_W: "2160"
+          RENDER_H: "3840"
+          ASSETS_DIR: "./assets"
+          OUT_DIR: "./out"
+        run: node render_worker.mjs
+
+      - name: Upload Worker Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj4k-w-${{ matrix.worker }}
+          path: |
+            out/chunk_*.mp4
+            out/frames_w*/*.jpg
+          if-no-files-found: ignore
+          retention-days: 3
+
+  assemble:
+    name: Assemble 4K Short + Smart Size-Only Compression (Captions + IMAX Audio)
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install FFmpeg, Fonts & gdown
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core python3-pip unzip
+          pip3 install -q -U gdown
+
+      - name: Pull IMAX Audio Master & 4K Captions from Google Drive Folder (Fixed gdown)
+        env:
+          GDRIVE_URL: ${{ inputs.gdrive_folder_url }}
+        run: |
+          mkdir -p dl_pack
+          if [[ "$GDRIVE_URL" == *"/folders/"* ]]; then
+            gdown --folder "$GDRIVE_URL" -O dl_pack
+            cat $(ls -1 dl_pack/burj_v14_pack.zip.part_* | sort) > pack.zip
+          else
+            gdown --fuzzy "$GDRIVE_URL" -O pack.zip
+          fi
+          unzip -o pack.zip audio_master.mp3 captions.ass -d .
+          rm -rf dl_pack pack.zip
+          ls -lh audio_master.mp3 captions.ass
+
+      - name: Download All 20 4K Worker Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: burj4k-w-*
+          path: downloaded
+          merge-multiple: true
+
+      - name: Build 24-Frame 4K Preview Contact Sheet (if preview_only == true)
+        if: ${{ inputs.preview_only == true }}
+        run: |
+          mkdir -p all_frames
+          find downloaded -name "frame_*.jpg" -exec cp {} all_frames/ \;
+          ls -1 all_frames/frame_*.jpg | sort > flist.txt
+          ffmpeg -y -f concat -safe 0 -i <(sed "s/^/file '/;s/$/'/" flist.txt) \
+            -vf "scale=540:960,tile=6x4" -frames:v 1 preview_contact_sheet_4k.png
+          ls -lh preview_contact_sheet_4k.png
+
+      - name: Concatenate 4K, Burn Kinetic Captions, Mux IMAX Audio & Compress Size Only (if preview_only == false)
+        if: ${{ inputs.preview_only == false }}
+        env:
+          BURN_CAPS: ${{ inputs.burn_captions }}
+          CODEC: ${{ inputs.compression_codec }}
+        run: |
+          ls -1 downloaded/chunk_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > concat.txt
+          cat concat.txt
+
+          if [ "$BURN_CAPS" = "true" ]; then
+            VF="scale=2160:3840,setsar=1,fps=30,ass=captions.ass,format=yuv420p"
+          else
+            VF="scale=2160:3840,setsar=1,fps=30,format=yuv420p"
+          fi
+
+          if [ "$CODEC" = "h265" ]; then
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx265 -preset slow -crf 21 -tag:v hvc1 -pix_fmt yuv420p \
+              -x265-params "aq-mode=3:psy-rd=2.0:deblock=-1,-1" \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          else
+            ffmpeg -y -f concat -safe 0 -i concat.txt -i audio_master.mp3 \
+              -vf "$VF" \
+              -map 0:v:0 -map 1:a:0 \
+              -c:v libx264 -preset slow -crf 21 -profile:v high -level 5.2 -pix_fmt yuv420p \
+              -c:a aac -b:a 192k -ar 44100 -ac 2 \
+              -shortest -movflags +faststart burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          fi
+
+          ls -lh burj_khalifa_v15_4K_2160x3840_30fps.mp4
+
+      - name: Upload Final 4K Deliverable
+        uses: actions/upload-artifact@v4
+        with:
+          name: burj-khalifa-v15-4K-balanced-cinema
+          path: |
+            preview_contact_sheet_4k.png
+            burj_khalifa_v15_4K_2160x3840_30fps.mp4
+          if-no-files-found: ignore
+          retention-days: 7
