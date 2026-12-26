@@ -8,7 +8,8 @@
     "BLENDER 3.x/4.x SAFETY: Always use cine_kit.set_bsdf() and check bpy.app.build_options.openimagedenoise before enabling Cycles denoising.",
     "Never render against a flat, untextured background; always utilize a layered environment with depth-of-field to avoid the 'floating primitive' look.",
     "Never render raw primitives; every object must have Smooth Shading, a Bevel modifier, and a layered material to pass professional scrutiny.",
-    "Never render bare primitive meshes; enforce automated bevel, smoothing, and multi-point lighting setup on every shot."
+    "Never render bare primitive meshes; enforce automated bevel, smoothing, and multi-point lighting setup on every shot.",
+    "Never render raw primitives; every hero asset must have beveled edges, smooth shading, and a dedicated rim light to ensure 3D depth and professional silhouette separation."
   ],
   "episodes": [
     {
@@ -64,6 +65,20 @@
         "background_depth": 3.0,
         "framing_safe_zone": 4.5,
         "zero_human_compliance": 7.5
+      },
+      "used_fallback": false
+    },
+    {
+      "date": "2026-12-26",
+      "topic": "The Mars Climate Orbiter Unit Mismatch",
+      "pillar": "real_life_incident",
+      "overall_score": 3.5,
+      "scores": {
+        "asset_detail": 1.5,
+        "lighting_contrast": 1.0,
+        "background_depth": 1.0,
+        "framing_safe_zone": 4.0,
+        "zero_human_compliance": 10.0
       },
       "used_fallback": false
     }
