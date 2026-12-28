@@ -9,7 +9,8 @@
     "Never render against a flat, untextured background; always utilize a layered environment with depth-of-field to avoid the 'floating primitive' look.",
     "Never render raw primitives; every object must have Smooth Shading, a Bevel modifier, and a layered material to pass professional scrutiny.",
     "Never render bare primitive meshes; enforce automated bevel, smoothing, and multi-point lighting setup on every shot.",
-    "Never render raw primitives; every hero asset must have beveled edges, smooth shading, and a dedicated rim light to ensure 3D depth and professional silhouette separation."
+    "Never render raw primitives; every hero asset must have beveled edges, smooth shading, and a dedicated rim light to ensure 3D depth and professional silhouette separation.",
+    "Never render flat grey background voids with unbeveled primitives; always add 3-point rim lighting, volumetric atmospheric depth, and a high-detail textured environment before final composition."
   ],
   "episodes": [
     {
@@ -77,6 +78,20 @@
         "asset_detail": 1.5,
         "lighting_contrast": 1.0,
         "background_depth": 1.0,
+        "framing_safe_zone": 4.0,
+        "zero_human_compliance": 10.0
+      },
+      "used_fallback": false
+    },
+    {
+      "date": "2026-12-28",
+      "topic": "The Geomagnetic Flip",
+      "pillar": "what_if_imagination",
+      "overall_score": 4.3,
+      "scores": {
+        "asset_detail": 3.0,
+        "lighting_contrast": 2.5,
+        "background_depth": 2.0,
         "framing_safe_zone": 4.0,
         "zero_human_compliance": 10.0
       },
